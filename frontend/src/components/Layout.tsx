@@ -29,6 +29,12 @@ export function Layout() {
                 <NavLink to="/" end className={navClass}>
                   Capture
                 </NavLink>
+                <NavLink to="/search" className={navClass}>
+                  Search
+                </NavLink>
+                <NavLink to="/entities" className={navClass}>
+                  Entities
+                </NavLink>
                 <NavLink to="/settings" className={navClass}>
                   Settings
                 </NavLink>

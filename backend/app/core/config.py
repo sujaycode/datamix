@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     challenge_ttl_minutes: int = 5
 
     uploads_dir: Path = Path("uploads")
+    model_cache_dir: Path = Path("data/models")
+    embedding_model_name: str = "BAAI/bge-small-en-v1.5"
+    worker_queue_enabled: bool = True
     max_upload_bytes: int = 10 * 1024 * 1024
     default_user_quota_bytes: int = 500 * 1024 * 1024
 

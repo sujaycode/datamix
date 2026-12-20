@@ -5,13 +5,22 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import AuthContext, get_storage, require_full_session
+from app.api.deps import (
+    AuthContext,
+    JobEnqueuer,
+    get_embedding_provider,
+    get_job_enqueuer,
+    get_storage,
+    require_full_session,
+)
 from app.api.limiter import limiter
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.core.storage import AttachmentStorage
+from app.ml.embeddings import EmbeddingProvider
 from app.models.tables import Attachment, Signal, User
 from app.schemas.signals import AttachmentResponse
+from app.services.intel import refresh_signal_ocr_and_embedding, serialize_attachment
 from app.services.uploads import read_upload_bounded, sanitize_image
 
 router = APIRouter(prefix="/api/v1", tags=["attachments"])
@@ -36,6 +45,7 @@ async def upload_attachment(
     ctx: AuthContext = Depends(require_full_session),
     db: AsyncSession = Depends(get_db),
     storage: AttachmentStorage = Depends(get_storage),
+    enqueuer: JobEnqueuer = Depends(get_job_enqueuer),
     settings: Settings = Depends(get_settings),
 ) -> AttachmentResponse:
     signal = await db.scalar(
@@ -82,6 +92,8 @@ async def upload_attachment(
             width=sanitized.width,
             height=sanitized.height,
             ocr_status="pending",
+            ocr_text=None,
+            ocr_error=None,
             created_at=now,
         )
         db.add(row)
@@ -91,16 +103,8 @@ async def upload_attachment(
         storage.delete(storage_key)
         raise
 
-    return AttachmentResponse(
-        id=row.id,
-        signal_id=row.signal_id,
-        media_type=row.media_type,
-        size_bytes=row.size_bytes,
-        width=row.width,
-        height=row.height,
-        ocr_status=row.ocr_status,
-        created_at=row.created_at,
-    )
+    await enqueuer.enqueue_ocr(row.id)
+    return serialize_attachment(row)
 
 
 @router.get("/attachments/{attachment_id}")
@@ -138,6 +142,7 @@ async def delete_attachment(
     ctx: AuthContext = Depends(require_full_session),
     db: AsyncSession = Depends(get_db),
     storage: AttachmentStorage = Depends(get_storage),
+    embed_provider: EmbeddingProvider = Depends(get_embedding_provider),
 ) -> None:
     deleted = (
         await db.execute(
@@ -146,17 +151,20 @@ async def delete_attachment(
                 Attachment.id == attachment_id,
                 Attachment.owner_user_id == ctx.user.id,
             )
-            .returning(Attachment.size_bytes, Attachment.storage_key)
+            .returning(Attachment.size_bytes, Attachment.storage_key, Attachment.signal_id)
         )
     ).first()
     if deleted is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found")
 
-    size_bytes, storage_key = deleted[0], deleted[1]
+    size_bytes, storage_key, signal_id = deleted[0], deleted[1], deleted[2]
     await db.execute(
         update(User)
         .where(User.id == ctx.user.id)
         .values(storage_used_bytes=func.greatest(0, User.storage_used_bytes - size_bytes))
+    )
+    await refresh_signal_ocr_and_embedding(
+        db, owner_user_id=ctx.user.id, signal_id=signal_id, embed_provider=embed_provider
     )
     await db.commit()
     storage.delete(storage_key)

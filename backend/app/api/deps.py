@@ -1,6 +1,9 @@
 import hmac
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
+from typing import Protocol
+from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import select
@@ -10,6 +13,8 @@ from app.core.config import Settings, get_settings
 from app.core.crypto import hash_token
 from app.core.db import get_db
 from app.core.storage import AttachmentStorage, LocalDiskStorage
+from app.ml.embeddings import EmbeddingProvider, FastEmbedProvider
+from app.ml.ocr import OcrProvider, RapidOcrProvider
 from app.models.tables import Session, User
 from app.services.webauthn import PyWebAuthnVerifier, WebAuthnVerifier
 
@@ -22,6 +27,22 @@ class AuthContext:
     session: Session
 
 
+class JobEnqueuer(Protocol):
+    async def enqueue_ocr(self, attachment_id: UUID) -> None: ...
+
+
+class ProcrastinateJobEnqueuer:
+    def __init__(self, enabled: bool) -> None:
+        self._enabled = enabled
+
+    async def enqueue_ocr(self, attachment_id: UUID) -> None:
+        if not self._enabled:
+            return
+        from app.worker import enqueue_attachment_ocr
+
+        await enqueue_attachment_ocr(attachment_id)
+
+
 def get_webauthn_verifier(
     settings: Settings = Depends(get_settings),
 ) -> WebAuthnVerifier:
@@ -30,6 +51,35 @@ def get_webauthn_verifier(
 
 def get_storage(settings: Settings = Depends(get_settings)) -> AttachmentStorage:
     return LocalDiskStorage(settings.uploads_dir)
+
+
+@lru_cache
+def _cached_embedder(model_name: str, cache_dir: str) -> FastEmbedProvider:
+    from pathlib import Path
+
+    return FastEmbedProvider(model_name=model_name, cache_dir=Path(cache_dir))
+
+
+def get_embedding_provider(
+    settings: Settings = Depends(get_settings),
+) -> EmbeddingProvider:
+    return _cached_embedder(
+        settings.embedding_model_name,
+        str(settings.model_cache_dir / "fastembed"),
+    )
+
+
+@lru_cache
+def _cached_ocr() -> RapidOcrProvider:
+    return RapidOcrProvider()
+
+
+def get_ocr_provider() -> OcrProvider:
+    return _cached_ocr()
+
+
+def get_job_enqueuer(settings: Settings = Depends(get_settings)) -> JobEnqueuer:
+    return ProcrastinateJobEnqueuer(enabled=settings.worker_queue_enabled)
 
 
 async def get_auth_context(

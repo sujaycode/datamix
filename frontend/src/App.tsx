@@ -5,10 +5,13 @@ import { Layout } from "./components/Layout";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { AdminPage } from "./pages/AdminPage";
 import { CapturePage } from "./pages/CapturePage";
+import { EntitiesPage } from "./pages/EntitiesPage";
 import { LoginPage } from "./pages/LoginPage";
 import { RecoverPage } from "./pages/RecoverPage";
 import { RegisterPage } from "./pages/RegisterPage";
+import { SearchPage } from "./pages/SearchPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { TimelinePage } from "./pages/TimelinePage";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -47,6 +50,30 @@ export function App() {
                 element={
                   <RequireFullAuth>
                     <CapturePage />
+                  </RequireFullAuth>
+                }
+              />
+              <Route
+                path="/search"
+                element={
+                  <RequireFullAuth>
+                    <SearchPage />
+                  </RequireFullAuth>
+                }
+              />
+              <Route
+                path="/entities"
+                element={
+                  <RequireFullAuth>
+                    <EntitiesPage />
+                  </RequireFullAuth>
+                }
+              />
+              <Route
+                path="/timelines/:entityType/:entityId"
+                element={
+                  <RequireFullAuth>
+                    <TimelinePage />
                   </RequireFullAuth>
                 }
               />

@@ -2,10 +2,12 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Computed,
     DateTime,
     ForeignKey,
     Index,
@@ -13,8 +15,9 @@ from sqlalchemy import (
     LargeBinary,
     String,
     Text,
+    UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -169,18 +172,143 @@ class UserLLMKey(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
-class Signal(Base):
-    __tablename__ = "signals"
+class Source(Base):
+    __tablename__ = "sources"
     __table_args__ = (
-        Index("ix_signals_owner_occurred", "owner_user_id", "occurred_at", "created_at"),
+        UniqueConstraint("owner_user_id", "normalized_name", name="uq_sources_owner_name"),
+        CheckConstraint(
+            "kind IN ('person', 'publication', 'podcast', 'community', 'self', 'other')",
+            name="ck_sources_kind",
+        ),
+        CheckConstraint(
+            "default_vantage IN ("
+            "'insider', 'customer', 'investor', 'competitor', 'hearsay', 'self', 'other'"
+            ")",
+            name="ck_sources_default_vantage",
+        ),
+        Index("ix_sources_owner_user_id", "owner_user_id"),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
     owner_user_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False, default="person")
+    default_vantage: Mapped[str] = mapped_column(String(24), nullable=False, default="other")
+    bio: Mapped[str | None] = mapped_column(Text, nullable=True)
+    external_links: Mapped[dict[str, str]] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class Company(Base):
+    __tablename__ = "companies"
+    __table_args__ = (
+        UniqueConstraint("owner_user_id", "normalized_name", name="uq_companies_owner_name"),
+        Index("ix_companies_owner_user_id", "owner_user_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    owner_user_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    ticker: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    stage: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    website: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class Theme(Base):
+    __tablename__ = "themes"
+    __table_args__ = (
+        UniqueConstraint("owner_user_id", "normalized_name", name="uq_themes_owner_name"),
+        Index("ix_themes_owner_user_id", "owner_user_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    owner_user_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class SignalCompany(Base):
+    __tablename__ = "signal_companies"
+    __table_args__ = (Index("ix_signal_companies_company_id", "company_id"),)
+
+    signal_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("signals.id", ondelete="CASCADE"), primary_key=True
+    )
+    company_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), primary_key=True
+    )
+
+
+class SignalTheme(Base):
+    __tablename__ = "signal_themes"
+    __table_args__ = (Index("ix_signal_themes_theme_id", "theme_id"),)
+
+    signal_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("signals.id", ondelete="CASCADE"), primary_key=True
+    )
+    theme_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("themes.id", ondelete="CASCADE"), primary_key=True
+    )
+
+
+class Signal(Base):
+    __tablename__ = "signals"
+    __table_args__ = (
+        CheckConstraint(
+            "vantage IN ("
+            "'insider', 'customer', 'investor', 'competitor', 'hearsay', 'self', 'other'"
+            ")",
+            name="ck_signals_vantage",
+        ),
+        CheckConstraint(
+            "claim_type IN ('fact', 'opinion', 'prediction', 'rumor', 'observation')",
+            name="ck_signals_claim_type",
+        ),
+        Index("ix_signals_owner_occurred", "owner_user_id", "occurred_at", "created_at"),
+        Index("ix_signals_source_id", "source_id"),
+        Index("ix_signals_search_tsv", "search_tsv", postgresql_using="gin"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    owner_user_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    source_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("sources.id", ondelete="SET NULL"), nullable=True
+    )
     body: Mapped[str] = mapped_column(Text, nullable=False)
     source_label: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    vantage: Mapped[str] = mapped_column(String(24), nullable=False, default="other")
+    claim_type: Mapped[str] = mapped_column(String(24), nullable=False, default="observation")
+    reference_period: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ocr_combined_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    search_tsv: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('english', coalesce(body, '') || ' ' || "
+            "coalesce(source_label, '') || ' ' || coalesce(reference_period, '') || ' ' || "
+            "coalesce(ocr_combined_text, ''))",
+            persisted=True,
+        ),
+        nullable=True,
+    )
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(384), nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(64), nullable=True)
     local_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -212,4 +340,6 @@ class Attachment(Base):
     width: Mapped[int] = mapped_column(Integer, nullable=False)
     height: Mapped[int] = mapped_column(Integer, nullable=False)
     ocr_status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    ocr_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ocr_error: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

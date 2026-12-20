@@ -2,7 +2,10 @@ import type {
   AttachmentItem,
   AuthSession,
   ChallengeOptionsResponse,
+  ClaimType,
+  CompanyItem,
   CreateReferralResponse,
+  HybridSearchResponse,
   LLMSettings,
   LLMTestResult,
   PasskeyItem,
@@ -10,6 +13,11 @@ import type {
   RegisterVerifyResponse,
   SessionItem,
   SignalItem,
+  SourceItem,
+  SourceKind,
+  ThemeItem,
+  TimelineResponse,
+  VantageKind,
 } from "./types";
 
 let csrfToken: string | null = null;
@@ -142,9 +150,18 @@ export const api = {
   testLLMKey: () => request<LLMTestResult>("/api/v1/settings/llm/test", { method: "POST" }),
 
   listSignals: () => request<SignalItem[]>("/api/v1/signals"),
+  getSignal: (id: string) => request<SignalItem>(`/api/v1/signals/${id}`),
   createSignal: (body: {
     body: string;
+    source_id?: string | null;
     source_label?: string | null;
+    vantage?: VantageKind;
+    claim_type?: ClaimType;
+    reference_period?: string | null;
+    company_ids?: string[];
+    company_names?: string[];
+    theme_ids?: string[];
+    theme_names?: string[];
     local_only: boolean;
     occurred_at?: string | null;
   }) =>
@@ -164,6 +181,64 @@ export const api = {
   },
   deleteAttachment: (id: string) =>
     request<void>(`/api/v1/attachments/${id}`, { method: "DELETE" }),
+
+  listSources: () => request<SourceItem[]>("/api/v1/sources"),
+  createSource: (body: {
+    name: string;
+    kind: SourceKind;
+    default_vantage: VantageKind;
+    bio?: string | null;
+    external_links?: Record<string, string>;
+  }) =>
+    request<SourceItem>("/api/v1/sources", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteSource: (id: string) => request<void>(`/api/v1/sources/${id}`, { method: "DELETE" }),
+
+  listCompanies: () => request<CompanyItem[]>("/api/v1/companies"),
+  createCompany: (body: {
+    name: string;
+    ticker?: string | null;
+    stage?: string | null;
+    website?: string | null;
+    notes?: string | null;
+  }) =>
+    request<CompanyItem>("/api/v1/companies", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteCompany: (id: string) => request<void>(`/api/v1/companies/${id}`, { method: "DELETE" }),
+
+  listThemes: () => request<ThemeItem[]>("/api/v1/themes"),
+  createTheme: (body: { name: string; description?: string | null }) =>
+    request<ThemeItem>("/api/v1/themes", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteTheme: (id: string) => request<void>(`/api/v1/themes/${id}`, { method: "DELETE" }),
+
+  searchSignals: (params: {
+    q: string;
+    company_id?: string;
+    theme_id?: string;
+    source_id?: string;
+    claim_type?: string;
+    vantage?: string;
+    limit?: number;
+  }) => {
+    const search = new URLSearchParams({ q: params.q });
+    if (params.company_id) search.set("company_id", params.company_id);
+    if (params.theme_id) search.set("theme_id", params.theme_id);
+    if (params.source_id) search.set("source_id", params.source_id);
+    if (params.claim_type) search.set("claim_type", params.claim_type);
+    if (params.vantage) search.set("vantage", params.vantage);
+    if (params.limit) search.set("limit", String(params.limit));
+    return request<HybridSearchResponse>(`/api/v1/search?${search.toString()}`);
+  },
+
+  getTimeline: (entityType: "companies" | "themes" | "sources", entityId: string) =>
+    request<TimelineResponse>(`/api/v1/timelines/${entityType}/${entityId}`),
 
   listReferrals: () => request<ReferralCodeItem[]>("/api/v1/admin/referrals"),
   createReferral: (body: {

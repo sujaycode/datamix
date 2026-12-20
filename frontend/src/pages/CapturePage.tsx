@@ -2,9 +2,18 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 
 import { api, ApiError } from "../api/client";
+import type { ClaimType, RelatedSignalItem, VantageKind } from "../api/types";
+import { SignalCard } from "../components/SignalCard";
 import { useAuth } from "../context/AuthContext";
 
 const DRAFT_KEY = "datamix_signal_draft";
+
+function splitCsv(raw: string): string[] {
+  return raw
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
 
 export function CapturePage() {
   const { refresh } = useAuth();
@@ -12,9 +21,15 @@ export function CapturePage() {
 
   const [body, setBody] = useState(() => sessionStorage.getItem(DRAFT_KEY) ?? "");
   const [sourceLabel, setSourceLabel] = useState("");
+  const [vantage, setVantage] = useState<VantageKind>("other");
+  const [claimType, setClaimType] = useState<ClaimType>("observation");
+  const [referencePeriod, setReferencePeriod] = useState("");
+  const [companiesInput, setCompaniesInput] = useState("");
+  const [themesInput, setThemesInput] = useState("");
   const [localOnly, setLocalOnly] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [resurfaced, setResurfaced] = useState<RelatedSignalItem[]>([]);
 
   useEffect(() => {
     if (body) {
@@ -24,16 +39,21 @@ export function CapturePage() {
     }
   }, [body]);
 
-  const signalsQuery = useQuery({
-    queryKey: ["signals"],
-    queryFn: api.listSignals,
-  });
+  const signalsQuery = useQuery({ queryKey: ["signals"], queryFn: api.listSignals });
+  const sourcesQuery = useQuery({ queryKey: ["sources"], queryFn: api.listSources });
+  const companiesQuery = useQuery({ queryKey: ["companies"], queryFn: api.listCompanies });
+  const themesQuery = useQuery({ queryKey: ["themes"], queryFn: api.listThemes });
 
   const createMutation = useMutation({
     mutationFn: async () => {
       const created = await api.createSignal({
         body: body.trim(),
         source_label: sourceLabel.trim() || null,
+        vantage,
+        claim_type: claimType,
+        reference_period: referencePeriod.trim() || null,
+        company_names: splitCsv(companiesInput),
+        theme_names: splitCsv(themesInput),
         local_only: localOnly,
       });
       for (const file of files) {
@@ -41,14 +61,25 @@ export function CapturePage() {
       }
       return created;
     },
-    onSuccess: async () => {
+    onSuccess: async (created) => {
+      setResurfaced(created.related_signals);
       setBody("");
       setSourceLabel("");
+      setVantage("other");
+      setClaimType("observation");
+      setReferencePeriod("");
+      setCompaniesInput("");
+      setThemesInput("");
       setLocalOnly(false);
       setFiles([]);
       setError(null);
       sessionStorage.removeItem(DRAFT_KEY);
-      await queryClient.invalidateQueries({ queryKey: ["signals"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["signals"] }),
+        queryClient.invalidateQueries({ queryKey: ["sources"] }),
+        queryClient.invalidateQueries({ queryKey: ["companies"] }),
+        queryClient.invalidateQueries({ queryKey: ["themes"] }),
+      ]);
       await refresh();
     },
     onError: (err) => {
@@ -78,7 +109,7 @@ export function CapturePage() {
 
   return (
     <div className="grid gap-6 lg:grid-cols-12">
-      <section className="lg:col-span-5">
+      <section className="lg:col-span-5 space-y-4">
         <form
           onSubmit={onSubmit}
           className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5 space-y-3"
@@ -93,25 +124,106 @@ export function CapturePage() {
             className="w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
           />
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <div>
+              <input
+                type="text"
+                list="sources-datalist"
+                value={sourceLabel}
+                onChange={(e) => setSourceLabel(e.target.value)}
+                placeholder="@source (e.g. Alex)"
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+              />
+              <datalist id="sources-datalist">
+                {sourcesQuery.data?.map((s) => (
+                  <option key={s.id} value={s.name} />
+                ))}
+              </datalist>
+            </div>
+
             <input
               type="text"
-              value={sourceLabel}
-              onChange={(e) => setSourceLabel(e.target.value)}
-              placeholder="@source (e.g. Alex / podcast)"
+              value={referencePeriod}
+              onChange={(e) => setReferencePeriod(e.target.value)}
+              placeholder="Period (e.g. Q1 2026)"
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
             />
-            <label className="flex cursor-pointer items-center justify-center rounded-lg border border-dashed border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-300 hover:border-sky-500">
-              <span>+ Add screenshot / photo</span>
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                multiple
-                onChange={onFileChange}
-                className="hidden"
-              />
-            </label>
           </div>
+
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <select
+              aria-label="Source vantage"
+              value={vantage}
+              onChange={(e) => setVantage(e.target.value as VantageKind)}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+            >
+              <option value="other">Vantage: other / unspecified</option>
+              <option value="insider">Vantage: insider / employee</option>
+              <option value="customer">Vantage: customer</option>
+              <option value="investor">Vantage: investor (bias watch)</option>
+              <option value="competitor">Vantage: competitor</option>
+              <option value="hearsay">Vantage: secondhand hearsay</option>
+              <option value="self">Vantage: direct observation</option>
+            </select>
+
+            <select
+              aria-label="Claim type"
+              value={claimType}
+              onChange={(e) => setClaimType(e.target.value as ClaimType)}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+            >
+              <option value="observation">Type: observation</option>
+              <option value="fact">Type: fact / metric</option>
+              <option value="opinion">Type: opinion</option>
+              <option value="prediction">Type: prediction</option>
+              <option value="rumor">Type: rumor</option>
+            </select>
+          </div>
+
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <div>
+              <input
+                type="text"
+                list="companies-datalist"
+                value={companiesInput}
+                onChange={(e) => setCompaniesInput(e.target.value)}
+                placeholder="Companies (comma-separated)"
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500"
+              />
+              <datalist id="companies-datalist">
+                {companiesQuery.data?.map((c) => (
+                  <option key={c.id} value={c.name} />
+                ))}
+              </datalist>
+            </div>
+
+            <div>
+              <input
+                type="text"
+                list="themes-datalist"
+                value={themesInput}
+                onChange={(e) => setThemesInput(e.target.value)}
+                placeholder="Themes (comma-separated)"
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500"
+              />
+              <datalist id="themes-datalist">
+                {themesQuery.data?.map((t) => (
+                  <option key={t.id} value={t.name} />
+                ))}
+              </datalist>
+            </div>
+          </div>
+
+          <label className="flex cursor-pointer items-center justify-center rounded-lg border border-dashed border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-300 hover:border-sky-500">
+            <span>+ Add screenshot / photo (auto-OCR in background)</span>
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              multiple
+              onChange={onFileChange}
+              className="hidden"
+            />
+          </label>
 
           {files.length > 0 && (
             <div className="flex flex-wrap gap-2">
@@ -154,9 +266,62 @@ export function CapturePage() {
             disabled={createMutation.isPending || !body.trim()}
             className="w-full rounded-lg bg-sky-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
           >
-            {createMutation.isPending ? "Saving..." : "Save signal"}
+            {createMutation.isPending ? "Saving & resurfacing links..." : "Save signal"}
           </button>
         </form>
+
+        {resurfaced.length > 0 && (
+          <div className="rounded-2xl border border-sky-500/40 bg-sky-950/30 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-sky-300">
+                Resurfaced from your history
+              </h2>
+              <button
+                type="button"
+                onClick={() => setResurfaced([])}
+                className="text-xs text-slate-400 hover:text-slate-200"
+              >
+                Dismiss
+              </button>
+            </div>
+            <div className="space-y-2.5">
+              {resurfaced.map((rel) => (
+                <div
+                  key={rel.id}
+                  className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-1.5 text-xs"
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-slate-400">
+                    {(rel.source_name || rel.source_label) && (
+                      <span className="font-medium text-sky-300">
+                        @{rel.source_name || rel.source_label}
+                      </span>
+                    )}
+                    <time>{new Date(rel.occurred_at).toLocaleDateString()}</time>
+                    {rel.cosine_similarity !== null && (
+                      <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-sky-200">
+                        {Math.round(rel.cosine_similarity * 100)}% semantic
+                      </span>
+                    )}
+                    {rel.shared_companies.map((c) => (
+                      <span key={c} className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-cyan-200">
+                        {c}
+                      </span>
+                    ))}
+                    {rel.shared_themes.map((t) => (
+                      <span
+                        key={t}
+                        className="rounded bg-violet-500/15 px-1.5 py-0.5 text-violet-200"
+                      >
+                        #{t}
+                      </span>
+                    ))}
+                  </div>
+                  <p className="text-slate-200 line-clamp-3">{rel.body}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="lg:col-span-7 space-y-3">
@@ -175,58 +340,11 @@ export function CapturePage() {
         )}
 
         {signalsQuery.data?.map((signal) => (
-          <article
+          <SignalCard
             key={signal.id}
-            className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-2.5"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                {signal.source_label && (
-                  <span className="rounded-full bg-sky-500/15 px-2.5 py-0.5 font-medium text-sky-300">
-                    {signal.source_label}
-                  </span>
-                )}
-                {signal.local_only && (
-                  <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-medium text-emerald-300">
-                    Local only
-                  </span>
-                )}
-                <time className="text-slate-500">
-                  {new Date(signal.occurred_at).toLocaleString()}
-                </time>
-              </div>
-              <button
-                type="button"
-                onClick={() => deleteMutation.mutate(signal.id)}
-                className="text-xs text-slate-500 hover:text-rose-400"
-              >
-                Delete
-              </button>
-            </div>
-
-            <p className="whitespace-pre-wrap text-sm text-slate-100">{signal.body}</p>
-
-            {signal.attachments.length > 0 && (
-              <div className="grid grid-cols-2 gap-2 pt-1 sm:grid-cols-3">
-                {signal.attachments.map((att) => (
-                  <a
-                    key={att.id}
-                    href={`/api/v1/attachments/${att.id}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="block overflow-hidden rounded-lg border border-slate-800 bg-slate-950"
-                  >
-                    <img
-                      src={`/api/v1/attachments/${att.id}`}
-                      alt="Signal attachment"
-                      loading="lazy"
-                      className="h-32 w-full object-cover"
-                    />
-                  </a>
-                ))}
-              </div>
-            )}
-          </article>
+            signal={signal}
+            onDelete={(id) => deleteMutation.mutate(id)}
+          />
         ))}
       </section>
     </div>

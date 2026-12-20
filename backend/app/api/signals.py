@@ -5,39 +5,28 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import AuthContext, get_storage, require_full_session
+from app.api.deps import (
+    AuthContext,
+    get_embedding_provider,
+    get_storage,
+    require_full_session,
+)
 from app.core.db import get_db
 from app.core.storage import AttachmentStorage
-from app.models.tables import Attachment, Signal, User
-from app.schemas.signals import AttachmentResponse, SignalCreateRequest, SignalResponse
+from app.ml.embeddings import EmbeddingProvider
+from app.models.tables import Attachment, Signal, SignalCompany, SignalTheme, User
+from app.schemas.entities import ClaimType, VantageKind
+from app.schemas.signals import SignalCreateRequest, SignalResponse
+from app.services.intel import (
+    compute_and_set_signal_embedding,
+    find_related_signals,
+    hydrate_signals,
+    resolve_companies_for_signal,
+    resolve_source_for_signal,
+    resolve_themes_for_signal,
+)
 
 router = APIRouter(prefix="/api/v1/signals", tags=["signals"])
-
-
-def _serialize_attachment(row: Attachment) -> AttachmentResponse:
-    return AttachmentResponse(
-        id=row.id,
-        signal_id=row.signal_id,
-        media_type=row.media_type,
-        size_bytes=row.size_bytes,
-        width=row.width,
-        height=row.height,
-        ocr_status=row.ocr_status,
-        created_at=row.created_at,
-    )
-
-
-def _serialize_signal(row: Signal, attachments: list[Attachment]) -> SignalResponse:
-    return SignalResponse(
-        id=row.id,
-        body=row.body,
-        source_label=row.source_label,
-        local_only=row.local_only,
-        occurred_at=row.occurred_at,
-        created_at=row.created_at,
-        updated_at=row.updated_at,
-        attachments=[_serialize_attachment(a) for a in attachments],
-    )
 
 
 @router.post("", response_model=SignalResponse, status_code=status.HTTP_201_CREATED)
@@ -45,58 +34,104 @@ async def create_signal(
     payload: SignalCreateRequest,
     ctx: AuthContext = Depends(require_full_session),
     db: AsyncSession = Depends(get_db),
+    embed_provider: EmbeddingProvider = Depends(get_embedding_provider),
 ) -> SignalResponse:
     now = datetime.now(UTC)
+
+    source, effective_label, effective_vantage = await resolve_source_for_signal(
+        db,
+        owner_user_id=ctx.user.id,
+        source_id=payload.source_id,
+        source_label=payload.source_label,
+        vantage=payload.vantage,
+        now=now,
+    )
+    companies = await resolve_companies_for_signal(
+        db,
+        owner_user_id=ctx.user.id,
+        company_ids=payload.company_ids,
+        company_names=payload.company_names,
+        now=now,
+    )
+    themes = await resolve_themes_for_signal(
+        db,
+        owner_user_id=ctx.user.id,
+        theme_ids=payload.theme_ids,
+        theme_names=payload.theme_names,
+        now=now,
+    )
+
     row = Signal(
         id=uuid4(),
         owner_user_id=ctx.user.id,
+        source_id=source.id if source else None,
         body=payload.body,
-        source_label=payload.source_label,
+        source_label=effective_label,
+        vantage=effective_vantage,
+        claim_type=payload.claim_type,
+        reference_period=payload.reference_period,
+        ocr_combined_text="",
         local_only=payload.local_only,
         occurred_at=payload.occurred_at or now,
         created_at=now,
         updated_at=now,
     )
     db.add(row)
+    await db.flush()
+
+    for comp in companies:
+        db.add(SignalCompany(signal_id=row.id, company_id=comp.id))
+    for theme in themes:
+        db.add(SignalTheme(signal_id=row.id, theme_id=theme.id))
+    await db.flush()
+
+    await compute_and_set_signal_embedding(
+        db, owner_user_id=ctx.user.id, signal=row, provider=embed_provider
+    )
     await db.commit()
-    return _serialize_signal(row, [])
+
+    related = await find_related_signals(db, owner_user_id=ctx.user.id, signal=row, limit=5)
+    hydrated = await hydrate_signals(
+        db, owner_user_id=ctx.user.id, signals=[row], related_by_id={row.id: related}
+    )
+    return hydrated[0]
 
 
 @router.get("", response_model=list[SignalResponse])
 async def list_signals(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    company_id: UUID | None = None,
+    theme_id: UUID | None = None,
+    source_id: UUID | None = None,
+    claim_type: ClaimType | None = None,
+    vantage: VantageKind | None = None,
     ctx: AuthContext = Depends(require_full_session),
     db: AsyncSession = Depends(get_db),
 ) -> list[SignalResponse]:
+    stmt = select(Signal).where(Signal.owner_user_id == ctx.user.id)
+    if source_id is not None:
+        stmt = stmt.where(Signal.source_id == source_id)
+    if claim_type is not None:
+        stmt = stmt.where(Signal.claim_type == claim_type)
+    if vantage is not None:
+        stmt = stmt.where(Signal.vantage == vantage)
+    if company_id is not None:
+        stmt = stmt.join(SignalCompany, SignalCompany.signal_id == Signal.id).where(
+            SignalCompany.company_id == company_id
+        )
+    if theme_id is not None:
+        stmt = stmt.join(SignalTheme, SignalTheme.signal_id == Signal.id).where(
+            SignalTheme.theme_id == theme_id
+        )
     signals = list(
         await db.scalars(
-            select(Signal)
-            .where(Signal.owner_user_id == ctx.user.id)
-            .order_by(Signal.occurred_at.desc(), Signal.created_at.desc())
+            stmt.order_by(Signal.occurred_at.desc(), Signal.created_at.desc())
             .limit(limit)
             .offset(offset)
         )
     )
-    if not signals:
-        return []
-
-    signal_ids = [s.id for s in signals]
-    attachments = list(
-        await db.scalars(
-            select(Attachment)
-            .where(
-                Attachment.owner_user_id == ctx.user.id,
-                Attachment.signal_id.in_(signal_ids),
-            )
-            .order_by(Attachment.created_at.asc())
-        )
-    )
-    by_signal: dict[UUID, list[Attachment]] = {sid: [] for sid in signal_ids}
-    for att in attachments:
-        by_signal[att.signal_id].append(att)
-
-    return [_serialize_signal(s, by_signal[s.id]) for s in signals]
+    return await hydrate_signals(db, owner_user_id=ctx.user.id, signals=signals)
 
 
 @router.get("/{signal_id}", response_model=SignalResponse)
@@ -110,17 +145,11 @@ async def get_signal(
     )
     if signal is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Signal not found")
-    attachments = list(
-        await db.scalars(
-            select(Attachment)
-            .where(
-                Attachment.signal_id == signal.id,
-                Attachment.owner_user_id == ctx.user.id,
-            )
-            .order_by(Attachment.created_at.asc())
-        )
+    related = await find_related_signals(db, owner_user_id=ctx.user.id, signal=signal, limit=5)
+    hydrated = await hydrate_signals(
+        db, owner_user_id=ctx.user.id, signals=[signal], related_by_id={signal.id: related}
     )
-    return _serialize_signal(signal, attachments)
+    return hydrated[0]
 
 
 @router.delete("/{signal_id}", status_code=status.HTTP_204_NO_CONTENT)

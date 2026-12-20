@@ -48,16 +48,21 @@ services:
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-datamix}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-datamix}
+      PSYCOPG_DATABASE_URL: postgresql://${POSTGRES_USER:-datamix}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-datamix}
       APP_MASTER_KEY: ${APP_MASTER_KEY:?APP_MASTER_KEY is required}
       WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-localhost}
       WEBAUTHN_RP_NAME: ${WEBAUTHN_RP_NAME:-datamix}
       WEBAUTHN_ORIGIN: ${WEBAUTHN_ORIGIN:-http://localhost:8080}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       UPLOADS_DIR: /data/uploads
+      MODEL_CACHE_DIR: /data/models
+      HF_HOME: /data/models/hf
+      FASTEMBED_CACHE_PATH: /data/models/fastembed
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-10485760}
       DEFAULT_USER_QUOTA_BYTES: ${DEFAULT_USER_QUOTA_BYTES:-524288000}
     volumes:
       - uploads_data:/data/uploads
+      - model_cache:/data/models
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -70,7 +75,7 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    mem_limit: 1g
+    mem_limit: 1536m
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')\""]
       interval: 10s
@@ -88,8 +93,12 @@ services:
       PSYCOPG_DATABASE_URL: postgresql://${POSTGRES_USER:-datamix}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-datamix}
       APP_MASTER_KEY: ${APP_MASTER_KEY:?APP_MASTER_KEY is required}
       UPLOADS_DIR: /data/uploads
+      MODEL_CACHE_DIR: /data/models
+      HF_HOME: /data/models/hf
+      FASTEMBED_CACHE_PATH: /data/models/fastembed
     volumes:
       - uploads_data:/data/uploads
+      - model_cache:/data/models
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -152,3 +161,4 @@ networks:
 volumes:
   pg_data:
   uploads_data:
+  model_cache:
