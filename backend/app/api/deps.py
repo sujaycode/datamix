@@ -16,6 +16,7 @@ from app.core.storage import AttachmentStorage, LocalDiskStorage
 from app.ml.embeddings import EmbeddingProvider, FastEmbedProvider
 from app.ml.ocr import OcrProvider, RapidOcrProvider
 from app.models.tables import Session, User
+from app.services.deepseek import DeepSeekClient, HttpDeepSeekClient
 from app.services.webauthn import PyWebAuthnVerifier, WebAuthnVerifier
 
 _MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -80,6 +81,10 @@ def get_ocr_provider() -> OcrProvider:
 
 def get_job_enqueuer(settings: Settings = Depends(get_settings)) -> JobEnqueuer:
     return ProcrastinateJobEnqueuer(enabled=settings.worker_queue_enabled)
+
+
+def get_deepseek_client(settings: Settings = Depends(get_settings)) -> DeepSeekClient:
+    return HttpDeepSeekClient(base_url=settings.deepseek_base_url)
 
 
 async def get_auth_context(

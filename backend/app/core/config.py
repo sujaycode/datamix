@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     default_user_quota_bytes: int = 500 * 1024 * 1024
 
     deepseek_base_url: str = "https://api.deepseek.com"
+    deepseek_model: str = "deepseek-chat"
     rate_limit_enabled: bool = True
 
     @field_validator("app_master_key")

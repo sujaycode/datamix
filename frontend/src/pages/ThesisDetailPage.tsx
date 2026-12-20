@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 
 import { api } from "../api/client";
 import type { EvidenceStance, ThesisVerdict } from "../api/types";
+import { SynthesisPanel } from "../components/SynthesisPanel";
 
 export function ThesisDetailPage() {
   const { thesisId } = useParams<{ thesisId: string }>();
@@ -226,6 +227,8 @@ export function ThesisDetailPage() {
           </div>
         ))}
       </section>
+
+      <SynthesisPanel thesisId={thesis.id} title="Synthesize Attached Evidence (DeepSeek)" />
 
       <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
         <h2 className="text-sm font-semibold text-white">Record Decision Outcome (Calibration)</h2>

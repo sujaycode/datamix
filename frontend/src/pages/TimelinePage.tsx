@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 
 import { api } from "../api/client";
 import { SignalCard } from "../components/SignalCard";
+import { SynthesisPanel } from "../components/SynthesisPanel";
 
 export function TimelinePage() {
   const { entityType, entityId } = useParams<{
@@ -43,6 +44,12 @@ export function TimelinePage() {
           </p>
         </div>
       </div>
+
+      <SynthesisPanel
+        companyId={validType === "companies" ? entityId : undefined}
+        themeId={validType === "themes" ? entityId : undefined}
+        sourceId={validType === "sources" ? entityId : undefined}
+      />
 
       {timelineQuery.isLoading && <p className="text-sm text-slate-400">Loading timeline...</p>}
 

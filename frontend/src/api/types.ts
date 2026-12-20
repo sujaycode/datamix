@@ -301,6 +301,45 @@ export interface EntityGraph {
   edges: GraphEdge[];
 }
 
+export interface DraftExtractResponse {
+  summary_claim: string;
+  suggested_source: string | null;
+  suggested_vantage: VantageKind;
+  suggested_claim_type: ClaimType;
+  suggested_reference_period: string | null;
+  suggested_companies: string[];
+  suggested_themes: string[];
+  model_used: string;
+}
+
+export interface CitedPoint {
+  statement: string;
+  citation_refs: string[];
+  signal_ids: string[];
+}
+
+export interface CitedSignalSummary {
+  ref: string;
+  id: string;
+  body: string;
+  source_name: string | null;
+  vantage: string;
+  claim_type: string;
+  reference_period: string | null;
+  occurred_at: string;
+}
+
+export interface SynthesizeResponse {
+  overview: string;
+  key_points: CitedPoint[];
+  potential_contradictions: CitedPoint[];
+  open_questions: string[];
+  cited_signals: CitedSignalSummary[];
+  analyzed_signal_count: number;
+  excluded_local_only_count: number;
+  model_used: string;
+}
+
 export interface SearchHitItem {
   signal: SignalItem;
   score: number;

@@ -7,6 +7,7 @@ import type {
   CompanyItem,
   CreateReferralResponse,
   CredibilityMatrix,
+  DraftExtractResponse,
   EntityGraph,
   EvidenceStance,
   HybridSearchResponse,
@@ -21,6 +22,7 @@ import type {
   SignalVerdict,
   SourceItem,
   SourceKind,
+  SynthesizeResponse,
   ThemeItem,
   ThesisAction,
   ThesisDetail,
@@ -321,6 +323,25 @@ export const api = {
   getCredibilityMatrix: () => request<CredibilityMatrix>("/api/v1/analytics/credibility-matrix"),
   getCalibrationAnalytics: () => request<CalibrationAnalytics>("/api/v1/analytics/calibration"),
   getEntityGraph: () => request<EntityGraph>("/api/v1/analytics/graph"),
+
+  extractDraft: (body: { raw_text: string; local_only: boolean }) =>
+    request<DraftExtractResponse>("/api/v1/llm/extract-draft", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  synthesize: (body: {
+    question?: string | null;
+    company_id?: string | null;
+    theme_id?: string | null;
+    source_id?: string | null;
+    thesis_id?: string | null;
+    days?: number | null;
+    max_signals?: number;
+  }) =>
+    request<SynthesizeResponse>("/api/v1/llm/synthesize", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 
   listReferrals: () => request<ReferralCodeItem[]>("/api/v1/admin/referrals"),
   createReferral: (body: {

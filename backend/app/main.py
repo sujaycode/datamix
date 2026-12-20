@@ -11,6 +11,7 @@ from app.api.attachments import router as attachments_router
 from app.api.auth import router as auth_router
 from app.api.entities import router as entities_router
 from app.api.limiter import limiter
+from app.api.llm import router as llm_router
 from app.api.search import router as search_router
 from app.api.settings import router as settings_router
 from app.api.signals import router as signals_router
@@ -33,7 +34,7 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
 def create_app(*, enable_lifespan: bool = True) -> FastAPI:
     app = FastAPI(
         title="datamix",
-        version="0.3.0",
+        version="0.4.0",
         lifespan=_lifespan if enable_lifespan else None,
     )
     app.state.limiter = limiter
@@ -52,6 +53,7 @@ def create_app(*, enable_lifespan: bool = True) -> FastAPI:
     app.include_router(attachments_router)
     app.include_router(theses_router)
     app.include_router(analytics_router)
+    app.include_router(llm_router)
     return app
 
 

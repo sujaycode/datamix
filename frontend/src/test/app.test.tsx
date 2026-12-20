@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api, ApiError, setCsrfToken } from "../api/client";
 import type { SignalItem } from "../api/types";
 import { SignalCard } from "../components/SignalCard";
+import { SynthesisPanel } from "../components/SynthesisPanel";
 import { AuthProvider } from "../context/AuthContext";
 import { RegisterPage } from "../pages/RegisterPage";
 
@@ -133,5 +134,71 @@ describe("SignalCard", () => {
     );
     expect(screen.getByText("ARR reached 42M")).toBeInTheDocument();
     expect(screen.getByText("confirmed")).toBeInTheDocument();
+  });
+});
+
+describe("SynthesisPanel", () => {
+  it("renders cited points and excluded local-only badge", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes("/settings/llm")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              provider: "deepseek",
+              configured: true,
+              key_hint: "sk-••••1234",
+              llm_enabled: true,
+              updated_at: "2026-12-20T00:00:00Z",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            overview: "Retention improved while discounting surfaced.",
+            key_points: [{ statement: "NRR reached 135%", citation_refs: ["S1"], signal_ids: ["id-1"] }],
+            potential_contradictions: [],
+            open_questions: ["Check enterprise vs SMB split"],
+            cited_signals: [
+              {
+                ref: "S1",
+                id: "id-1",
+                body: "Acme Q4 NRR hit 135%",
+                source_name: "Alex",
+                vantage: "insider",
+                claim_type: "fact",
+                reference_period: "Q4 2026",
+                occurred_at: "2026-12-20T00:00:00Z",
+              },
+            ],
+            analyzed_signal_count: 1,
+            excluded_local_only_count: 2,
+            model_used: "deepseek-chat",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <SynthesisPanel companyId="comp-1" />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const btn = await screen.findByRole("button", { name: /synthesize/i });
+    fireEvent.click(btn);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Excluded 2 local-only signals/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/NRR reached 135%/i)).toBeInTheDocument();
+    expect(screen.getByText("Acme Q4 NRR hit 135%")).toBeInTheDocument();
   });
 });

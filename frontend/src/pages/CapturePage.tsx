@@ -43,6 +43,27 @@ export function CapturePage() {
   const sourcesQuery = useQuery({ queryKey: ["sources"], queryFn: api.listSources });
   const companiesQuery = useQuery({ queryKey: ["companies"], queryFn: api.listCompanies });
   const themesQuery = useQuery({ queryKey: ["themes"], queryFn: api.listThemes });
+  const llmQuery = useQuery({ queryKey: ["llm-settings"], queryFn: api.getLLMSettings });
+
+  const extractMutation = useMutation({
+    mutationFn: () => api.extractDraft({ raw_text: body.trim(), local_only: localOnly }),
+    onSuccess: (draft) => {
+      if (draft.suggested_source && !sourceLabel.trim()) setSourceLabel(draft.suggested_source);
+      if (draft.suggested_vantage !== "other") setVantage(draft.suggested_vantage);
+      setClaimType(draft.suggested_claim_type);
+      if (draft.suggested_reference_period && !referencePeriod.trim()) {
+        setReferencePeriod(draft.suggested_reference_period);
+      }
+      if (draft.suggested_companies.length > 0 && !companiesInput.trim()) {
+        setCompaniesInput(draft.suggested_companies.join(", "));
+      }
+      if (draft.suggested_themes.length > 0 && !themesInput.trim()) {
+        setThemesInput(draft.suggested_themes.join(", "));
+      }
+      setError(null);
+    },
+    onError: (err) => setError(err instanceof ApiError ? err.message : "Draft extraction failed"),
+  });
 
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -261,13 +282,25 @@ export function CapturePage() {
             </p>
           )}
 
-          <button
-            type="submit"
-            disabled={createMutation.isPending || !body.trim()}
-            className="w-full rounded-lg bg-sky-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
-          >
-            {createMutation.isPending ? "Saving & resurfacing links..." : "Save signal"}
-          </button>
+          <div className="flex gap-2">
+            <button
+              type="submit"
+              disabled={createMutation.isPending || !body.trim()}
+              className="flex-1 rounded-lg bg-sky-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+            >
+              {createMutation.isPending ? "Saving & resurfacing links..." : "Save signal"}
+            </button>
+            {llmQuery.data?.configured && llmQuery.data.llm_enabled && !localOnly && (
+              <button
+                type="button"
+                disabled={extractMutation.isPending || body.trim().length < 5}
+                onClick={() => extractMutation.mutate()}
+                className="rounded-lg border border-indigo-500/50 bg-indigo-500/15 px-3 py-2 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-40"
+              >
+                {extractMutation.isPending ? "Extracting..." : "Draft extract"}
+              </button>
+            )}
+          </div>
         </form>
 
         {resurfaced.length > 0 && (
