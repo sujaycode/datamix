@@ -17,7 +17,6 @@ from app.ml.embeddings import EmbeddingProvider, FastEmbedProvider
 from app.ml.ocr import OcrProvider, RapidOcrProvider
 from app.models.tables import Session, User
 from app.services.deepseek import DeepSeekClient, HttpDeepSeekClient
-from app.services.webauthn import PyWebAuthnVerifier, WebAuthnVerifier
 
 _MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -42,12 +41,6 @@ class ProcrastinateJobEnqueuer:
         from app.worker import enqueue_attachment_ocr
 
         await enqueue_attachment_ocr(attachment_id)
-
-
-def get_webauthn_verifier(
-    settings: Settings = Depends(get_settings),
-) -> WebAuthnVerifier:
-    return PyWebAuthnVerifier(settings)
 
 
 def get_storage(settings: Settings = Depends(get_settings)) -> AttachmentStorage:

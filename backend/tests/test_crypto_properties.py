@@ -12,9 +12,11 @@ from app.core.crypto import (
     encrypt_secret,
     generate_recovery_codes,
     generate_referral_code,
+    hash_password,
     hash_referral_code,
     llm_key_aad,
     mask_api_key,
+    verify_password,
     verify_recovery_code,
 )
 from app.core.storage import LocalDiskStorage
@@ -77,6 +79,18 @@ def test_referral_and_recovery_codes_normalization() -> None:
     assert verify_recovery_code(raw_code, code_hash)
     assert verify_recovery_code(raw_code.lower().replace("-", ""), code_hash)
     assert not verify_recovery_code("AAAA-BBBB-CCCC-DDDD", code_hash)
+
+
+@given(password=st.text(min_size=12, max_size=64))
+@settings(max_examples=12, deadline=None)
+def test_argon2id_password_salting_and_verification(password: str) -> None:
+    h1 = hash_password(password)
+    h2 = hash_password(password)
+    assert h1 != h2
+    assert h1.startswith("$argon2id$")
+    assert verify_password(password, h1)
+    assert verify_password(password, h2)
+    assert not verify_password(password + "x", h1)
 
 
 def test_local_storage_blocks_path_traversal(tmp_path: Path) -> None:

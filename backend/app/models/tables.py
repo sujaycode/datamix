@@ -38,6 +38,7 @@ class User(Base):
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
     handle: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     display_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[str] = mapped_column(String(16), nullable=False, default="member")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     referred_by_code_id: Mapped[UUID | None] = mapped_column(
@@ -81,47 +82,6 @@ class ReferralCode(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
-class WebAuthnCredential(Base):
-    __tablename__ = "webauthn_credentials"
-    __table_args__ = (Index("ix_webauthn_credentials_user_id", "user_id"),)
-
-    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
-    user_id: Mapped[UUID] = mapped_column(
-        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
-    )
-    credential_id: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, unique=True)
-    public_key: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
-    sign_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
-    transports: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
-    backup_eligible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    backup_state: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    nickname: Mapped[str] = mapped_column(String(120), nullable=False, default="Passkey")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-
-
-class WebAuthnChallenge(Base):
-    __tablename__ = "webauthn_challenges"
-    __table_args__ = (
-        CheckConstraint(
-            "purpose IN ('register', 'login', 'add_passkey', 'recovery_rebind')",
-            name="ck_webauthn_challenges_purpose",
-        ),
-        Index("ix_webauthn_challenges_expires_at", "expires_at"),
-    )
-
-    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
-    purpose: Mapped[str] = mapped_column(String(32), nullable=False)
-    challenge: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, unique=True)
-    user_id: Mapped[UUID | None] = mapped_column(
-        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True
-    )
-    pending_payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-
-
 class RecoveryCode(Base):
     __tablename__ = "recovery_codes"
     __table_args__ = (Index("ix_recovery_codes_user_prefix", "user_id", "code_prefix"),)
@@ -139,7 +99,7 @@ class RecoveryCode(Base):
 class Session(Base):
     __tablename__ = "sessions"
     __table_args__ = (
-        CheckConstraint("scope IN ('full', 'recovery_rebind')", name="ck_sessions_scope"),
+        CheckConstraint("scope IN ('full')", name="ck_sessions_scope"),
         Index("ix_sessions_user_id", "user_id"),
         Index("ix_sessions_expires_at", "expires_at"),
     )

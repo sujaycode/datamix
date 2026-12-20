@@ -1,6 +1,4 @@
 import asyncio
-import base64
-import os
 from io import BytesIO
 from typing import Any
 from uuid import UUID
@@ -21,36 +19,26 @@ from tests.conftest import make_client
 from tests.test_uploads import make_jpeg_with_exif_gps
 
 
-def _new_cred_id() -> str:
-    return base64.urlsafe_b64encode(os.urandom(16)).rstrip(b"=").decode("ascii")
-
-
 async def _register_user(
-    client: AsyncClient, *, handle: str, display_name: str, referral_code: str
+    client: AsyncClient,
+    *,
+    handle: str,
+    display_name: str,
+    referral_code: str,
+    password: str | None = None,
 ) -> tuple[dict[str, Any], str]:
-    opt_resp = await client.post(
-        "/api/v1/auth/register/options",
-        json={"handle": handle, "display_name": display_name, "referral_code": referral_code},
-    )
-    assert opt_resp.status_code == 200, opt_resp.text
-    opt_data = opt_resp.json()
-
-    cred_id = _new_cred_id()
-    verify_resp = await client.post(
-        "/api/v1/auth/register/verify",
+    pw = password or f"{handle}-strong-passphrase-2026"
+    resp = await client.post(
+        "/api/v1/auth/register",
         json={
-            "challenge_id": opt_data["challenge_id"],
-            "credential": {
-                "id": cred_id,
-                "rawId": cred_id,
-                "challenge": opt_data["options"]["challenge"],
-                "sign_count": 1,
-            },
-            "nickname": f"{handle}-laptop",
+            "handle": handle,
+            "display_name": display_name,
+            "password": pw,
+            "referral_code": referral_code,
         },
     )
-    assert verify_resp.status_code == 200, verify_resp.text
-    return verify_resp.json(), cred_id
+    assert resp.status_code == 201, resp.text
+    return resp.json(), pw
 
 
 async def test_full_auth_recovery_csrf_and_tenant_isolation(
@@ -64,12 +52,31 @@ async def test_full_auth_recovery_csrf_and_tenant_isolation(
         )
 
     async with make_client(app) as admin_client, make_client(app) as bob_client:
-        admin_reg, admin_cred = await _register_user(
+        # Short password (< 12 chars) must be rejected before consuming referral.
+        weak = await admin_client.post(
+            "/api/v1/auth/register",
+            json={
+                "handle": "alice",
+                "display_name": "Alice",
+                "password": "short",
+                "referral_code": admin_invite,
+            },
+        )
+        assert weak.status_code == 422
+
+        admin_reg, alice_pw = await _register_user(
             admin_client, handle="alice", display_name="Alice", referral_code=admin_invite
         )
         assert admin_reg["user"]["role"] == "admin"
         assert len(admin_reg["recovery_codes"]) == 10
         alice_csrf = admin_reg["csrf_token"]
+
+        # Stored password must be an Argon2id hash, never plaintext.
+        async with sessionmaker() as db:
+            alice_row = await db.scalar(select(User).where(User.handle == "alice"))
+            assert alice_row is not None
+            assert alice_row.password_hash.startswith("$argon2id$")
+            assert alice_pw not in alice_row.password_hash
 
         # Mutating endpoint without CSRF header must fail with 403.
         no_csrf = await admin_client.post(
@@ -94,8 +101,13 @@ async def test_full_auth_recovery_csrf_and_tenant_isolation(
 
         # Exhausted referral code must be rejected.
         reuse_resp = await bob_client.post(
-            "/api/v1/auth/register/options",
-            json={"handle": "charlie", "display_name": "Charlie", "referral_code": bob_invite},
+            "/api/v1/auth/register",
+            json={
+                "handle": "charlie",
+                "display_name": "Charlie",
+                "password": "charlie-strong-password-2026",
+                "referral_code": bob_invite,
+            },
         )
         assert reuse_resp.status_code == 400
 
@@ -182,103 +194,64 @@ async def test_full_auth_recovery_csrf_and_tenant_isolation(
         ).status_code == 404
         assert (await bob_client.get("/api/v1/settings/llm")).json()["configured"] is False
 
-        # Login + challenge replay protection + sign_count rollback protection.
-        login_opt = (
-            await admin_client.post("/api/v1/auth/login/options", json={"handle": "alice"})
-        ).json()
-        login_ok = await admin_client.post(
-            "/api/v1/auth/login/verify",
-            json={
-                "challenge_id": login_opt["challenge_id"],
-                "credential": {
-                    "id": admin_cred,
-                    "rawId": admin_cred,
-                    "challenge": login_opt["options"]["challenge"],
-                    "sign_count": 2,
-                },
-            },
-        )
-        assert login_ok.status_code == 200
-        # Replay of the exact same challenge must fail.
-        replay = await admin_client.post(
-            "/api/v1/auth/login/verify",
-            json={
-                "challenge_id": login_opt["challenge_id"],
-                "credential": {
-                    "id": admin_cred,
-                    "rawId": admin_cred,
-                    "challenge": login_opt["options"]["challenge"],
-                    "sign_count": 3,
-                },
-            },
-        )
-        assert replay.status_code == 400
+        # Wrong password fails; valid login works; password change revokes other sessions.
+        async with make_client(app) as second_device:
+            bad_login = await second_device.post(
+                "/api/v1/auth/login",
+                json={"handle": "alice", "password": "wrong-password-12345"},
+            )
+            assert bad_login.status_code == 401
 
-        # Sign-count rollback (2 -> 2) must be rejected.
-        rollback_opt = (
-            await admin_client.post("/api/v1/auth/login/options", json={"handle": "alice"})
-        ).json()
-        rollback_resp = await admin_client.post(
-            "/api/v1/auth/login/verify",
-            json={
-                "challenge_id": rollback_opt["challenge_id"],
-                "credential": {
-                    "id": admin_cred,
-                    "rawId": admin_cred,
-                    "challenge": rollback_opt["options"]["challenge"],
-                    "sign_count": 2,
-                },
-            },
-        )
-        assert rollback_resp.status_code == 401
+            good_login = await second_device.post(
+                "/api/v1/auth/login",
+                json={"handle": "alice", "password": alice_pw},
+            )
+            assert good_login.status_code == 200
+            second_csrf = good_login.json()["csrf_token"]
 
-        # Recovery code flow: restricted scope until a replacement passkey is enrolled.
+            new_pw = "alice-rotated-passphrase-2026"
+            chg = await second_device.post(
+                "/api/v1/auth/password",
+                headers={"X-CSRF-Token": second_csrf},
+                json={"current_password": alice_pw, "new_password": new_pw},
+            )
+            assert chg.status_code == 204
+            # Original admin_client session must have been revoked by password change.
+            assert (await admin_client.get("/api/v1/auth/me")).status_code == 401
+
+        # Recovery code password reset revokes all prior sessions and consumes code once.
         recovery_code = admin_reg["recovery_codes"][0]
+        recovered_pw = "alice-recovered-passphrase-2026"
         async with make_client(app) as rec_client:
             rec_resp = await rec_client.post(
-                "/api/v1/auth/recovery/redeem",
-                json={"handle": "alice", "recovery_code": recovery_code},
+                "/api/v1/auth/recovery/reset",
+                json={
+                    "handle": "alice",
+                    "recovery_code": recovery_code,
+                    "new_password": recovered_pw,
+                },
             )
             assert rec_resp.status_code == 200
-            assert rec_resp.json()["scope"] == "recovery_rebind"
-            rec_csrf = rec_resp.json()["csrf_token"]
-
-            # Normal endpoints must reject recovery_rebind scope with 403.
-            assert (await rec_client.get("/api/v1/signals")).status_code == 403
-            assert (await rec_client.get("/api/v1/settings/llm")).status_code == 403
-            assert (await rec_client.get("/api/v1/admin/referrals")).status_code == 403
+            assert rec_resp.json()["scope"] == "full"
+            assert (await rec_client.get("/api/v1/signals")).status_code == 200
 
             # Same recovery code cannot be redeemed twice.
             reuse_rec = await rec_client.post(
-                "/api/v1/auth/recovery/redeem",
-                json={"handle": "alice", "recovery_code": recovery_code},
+                "/api/v1/auth/recovery/reset",
+                json={
+                    "handle": "alice",
+                    "recovery_code": recovery_code,
+                    "new_password": "another-strong-password-2026",
+                },
             )
             assert reuse_rec.status_code == 401
 
-            # Enrolling a replacement passkey promotes the session to full scope.
-            pk_opt = (
-                await rec_client.post(
-                    "/api/v1/auth/passkeys/options", headers={"X-CSRF-Token": rec_csrf}
-                )
-            ).json()
-            new_cred = _new_cred_id()
-            upgraded = await rec_client.post(
-                "/api/v1/auth/passkeys/verify",
-                headers={"X-CSRF-Token": rec_csrf},
-                json={
-                    "challenge_id": pk_opt["challenge_id"],
-                    "credential": {
-                        "id": new_cred,
-                        "rawId": new_cred,
-                        "challenge": pk_opt["options"]["challenge"],
-                        "sign_count": 1,
-                    },
-                    "nickname": "Replacement Phone",
-                },
+            # New password works for normal login.
+            login_after = await rec_client.post(
+                "/api/v1/auth/login",
+                json={"handle": "alice", "password": recovered_pw},
             )
-            assert upgraded.status_code == 200
-            assert upgraded.json()["scope"] == "full"
-            assert (await rec_client.get("/api/v1/signals")).status_code == 200
+            assert login_after.status_code == 200
 
 
 async def test_referral_code_concurrent_redemption_invariant(
@@ -295,35 +268,19 @@ async def test_referral_code_concurrent_redemption_invariant(
 
     async def attempt(idx: int) -> int:
         async with make_client(app) as client:
-            opt = await client.post(
-                "/api/v1/auth/register/options",
+            resp = await client.post(
+                "/api/v1/auth/register",
                 json={
                     "handle": f"racer_{idx}",
                     "display_name": f"Racer {idx}",
+                    "password": f"racer-password-{idx}-2026",
                     "referral_code": raw_code,
                 },
             )
-            if opt.status_code != 200:
-                return opt.status_code
-            data = opt.json()
-            cred_id = _new_cred_id()
-            verify = await client.post(
-                "/api/v1/auth/register/verify",
-                json={
-                    "challenge_id": data["challenge_id"],
-                    "credential": {
-                        "id": cred_id,
-                        "rawId": cred_id,
-                        "challenge": data["options"]["challenge"],
-                        "sign_count": 1,
-                    },
-                    "nickname": "dev",
-                },
-            )
-            return verify.status_code
+            return resp.status_code
 
     statuses = await asyncio.gather(*(attempt(i) for i in range(8)))
-    assert statuses.count(200) == max_uses
+    assert statuses.count(201) == max_uses
 
     async with sessionmaker() as db:
         ref = await db.scalar(select(ReferralCode).where(ReferralCode.id == ref_id))

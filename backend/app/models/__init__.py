@@ -16,8 +16,6 @@ from app.models.tables import (
     ThesisSignal,
     User,
     UserLLMKey,
-    WebAuthnChallenge,
-    WebAuthnCredential,
 )
 
 __all__ = [
@@ -38,6 +36,4 @@ __all__ = [
     "ThesisSignal",
     "User",
     "UserLLMKey",
-    "WebAuthnChallenge",
-    "WebAuthnCredential",
 ]

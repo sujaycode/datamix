@@ -16,14 +16,12 @@ make up
 make bootstrap-admin
 ```
 
-Open `http://localhost:8080/register`, enter the bootstrap referral code, enroll your passkey, and save the 10 single-use recovery codes.
+Open `http://localhost:8080/register`, enter the bootstrap referral code, choose a username and password (12+ characters), and save the 10 single-use recovery codes.
 
 ## Enabling Cloudflare Tunnel + Access
 
 1. In Cloudflare Zero Trust, create a Tunnel pointing to `http://caddy:8080` and configure a Cloudflare Access policy for your allowed users.
 2. Update `.env`:
-   - `WEBAUTHN_RP_ID=datamix.yourdomain.com`
-   - `WEBAUTHN_ORIGIN=https://datamix.yourdomain.com`
    - `COOKIE_SECURE=true`
    - `CLOUDFLARE_TUNNEL_TOKEN=<your-tunnel-token>`
 3. Start with the `cloudflare` profile:

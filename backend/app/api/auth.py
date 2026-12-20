@@ -5,33 +5,23 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import (
-    AuthContext,
-    get_auth_context,
-    get_webauthn_verifier,
-    require_full_session,
-)
+from app.api.deps import AuthContext, get_auth_context, require_full_session
 from app.api.limiter import limiter
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
-from app.models.tables import Session, User, WebAuthnCredential
+from app.models.tables import Session, User
 from app.schemas.auth import (
-    AddPasskeyVerifyRequest,
     AuthSessionResponse,
-    ChallengeOptionsResponse,
-    LoginOptionsRequest,
-    LoginVerifyRequest,
-    PasskeyResponse,
+    ChangePasswordRequest,
+    LoginRequest,
     RecoveryCodesRegenerateResponse,
-    RecoveryRedeemRequest,
-    RegisterOptionsRequest,
-    RegisterVerifyRequest,
-    RegisterVerifyResponse,
+    RecoveryResetRequest,
+    RegisterRequest,
+    RegisterResponse,
     SessionInfoResponse,
     UserProfileResponse,
 )
 from app.services import auth as auth_service
-from app.services.webauthn import WebAuthnVerifier
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
@@ -63,47 +53,26 @@ def _user_profile(user: User) -> UserProfileResponse:
     )
 
 
-@router.post("/register/options", response_model=ChallengeOptionsResponse)
+@router.post("/register", response_model=RegisterResponse, status_code=status.HTTP_201_CREATED)
 @limiter.limit("10/minute")
-async def register_options(
+async def register(
     request: Request,
-    payload: RegisterOptionsRequest,
+    response: Response,
+    payload: RegisterRequest,
     db: AsyncSession = Depends(get_db),
-    verifier: WebAuthnVerifier = Depends(get_webauthn_verifier),
     settings: Settings = Depends(get_settings),
-) -> ChallengeOptionsResponse:
-    challenge_id, options = await auth_service.begin_registration(
+) -> RegisterResponse:
+    user, session_obj, raw_token, recovery_codes = await auth_service.register_user(
         db,
-        verifier,
         settings,
         handle=payload.handle,
         display_name=payload.display_name,
+        password=payload.password,
         referral_code=payload.referral_code,
-    )
-    return ChallengeOptionsResponse(challenge_id=challenge_id, options=options)
-
-
-@router.post("/register/verify", response_model=RegisterVerifyResponse)
-@limiter.limit("10/minute")
-async def register_verify(
-    request: Request,
-    response: Response,
-    payload: RegisterVerifyRequest,
-    db: AsyncSession = Depends(get_db),
-    verifier: WebAuthnVerifier = Depends(get_webauthn_verifier),
-    settings: Settings = Depends(get_settings),
-) -> RegisterVerifyResponse:
-    user, session_obj, raw_token, recovery_codes = await auth_service.complete_registration(
-        db,
-        verifier,
-        settings,
-        challenge_id=payload.challenge_id,
-        credential=payload.credential,
-        nickname=payload.nickname,
         user_agent=request.headers.get("User-Agent"),
     )
     _set_session_cookie(response, raw_token, session_obj, settings)
-    return RegisterVerifyResponse(
+    return RegisterResponse(
         user=_user_profile(user),
         scope=session_obj.scope,
         csrf_token=session_obj.csrf_token,
@@ -113,37 +82,20 @@ async def register_verify(
     )
 
 
-@router.post("/login/options", response_model=ChallengeOptionsResponse)
-@limiter.limit("20/minute")
-async def login_options(
-    request: Request,
-    payload: LoginOptionsRequest,
-    db: AsyncSession = Depends(get_db),
-    verifier: WebAuthnVerifier = Depends(get_webauthn_verifier),
-    settings: Settings = Depends(get_settings),
-) -> ChallengeOptionsResponse:
-    challenge_id, options = await auth_service.begin_login(
-        db, verifier, settings, handle=payload.handle
-    )
-    return ChallengeOptionsResponse(challenge_id=challenge_id, options=options)
-
-
-@router.post("/login/verify", response_model=AuthSessionResponse)
-@limiter.limit("20/minute")
-async def login_verify(
+@router.post("/login", response_model=AuthSessionResponse)
+@limiter.limit("10/minute")
+async def login(
     request: Request,
     response: Response,
-    payload: LoginVerifyRequest,
+    payload: LoginRequest,
     db: AsyncSession = Depends(get_db),
-    verifier: WebAuthnVerifier = Depends(get_webauthn_verifier),
     settings: Settings = Depends(get_settings),
 ) -> AuthSessionResponse:
-    user, session_obj, raw_token = await auth_service.complete_login(
+    user, session_obj, raw_token = await auth_service.login_user(
         db,
-        verifier,
         settings,
-        challenge_id=payload.challenge_id,
-        credential=payload.credential,
+        handle=payload.handle,
+        password=payload.password,
         user_agent=request.headers.get("User-Agent"),
     )
     _set_session_cookie(response, raw_token, session_obj, settings)
@@ -156,20 +108,21 @@ async def login_verify(
     )
 
 
-@router.post("/recovery/redeem", response_model=AuthSessionResponse)
+@router.post("/recovery/reset", response_model=AuthSessionResponse)
 @limiter.limit("5/minute")
-async def recovery_redeem(
+async def recovery_reset(
     request: Request,
     response: Response,
-    payload: RecoveryRedeemRequest,
+    payload: RecoveryResetRequest,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> AuthSessionResponse:
-    user, session_obj, raw_token = await auth_service.redeem_recovery_code(
+    user, session_obj, raw_token = await auth_service.reset_password_with_recovery_code(
         db,
         settings,
         handle=payload.handle,
         raw_code=payload.recovery_code,
+        new_password=payload.new_password,
         user_agent=request.headers.get("User-Agent"),
     )
     _set_session_cookie(response, raw_token, session_obj, settings)
@@ -179,6 +132,23 @@ async def recovery_redeem(
         csrf_token=session_obj.csrf_token,
         session_id=session_obj.id,
         expires_at=session_obj.expires_at,
+    )
+
+
+@router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("10/minute")
+async def change_password(
+    request: Request,
+    payload: ChangePasswordRequest,
+    ctx: AuthContext = Depends(require_full_session),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    await auth_service.change_password(
+        db,
+        user=ctx.user,
+        current_session_id=ctx.session.id,
+        current_password=payload.current_password,
+        new_password=payload.new_password,
     )
 
 
@@ -247,84 +217,6 @@ async def revoke_session(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
     target.revoked_at = datetime.now(UTC)
     await db.commit()
-
-
-@router.get("/passkeys", response_model=list[PasskeyResponse])
-async def list_passkeys(
-    ctx: AuthContext = Depends(get_auth_context),
-    db: AsyncSession = Depends(get_db),
-) -> list[PasskeyResponse]:
-    rows = await db.scalars(
-        select(WebAuthnCredential)
-        .where(WebAuthnCredential.user_id == ctx.user.id)
-        .order_by(WebAuthnCredential.created_at.desc())
-    )
-    return [
-        PasskeyResponse(
-            id=row.id,
-            nickname=row.nickname,
-            transports=row.transports,
-            backup_eligible=row.backup_eligible,
-            backup_state=row.backup_state,
-            created_at=row.created_at,
-            last_used_at=row.last_used_at,
-        )
-        for row in rows
-    ]
-
-
-@router.post("/passkeys/options", response_model=ChallengeOptionsResponse)
-async def add_passkey_options(
-    ctx: AuthContext = Depends(get_auth_context),
-    db: AsyncSession = Depends(get_db),
-    verifier: WebAuthnVerifier = Depends(get_webauthn_verifier),
-    settings: Settings = Depends(get_settings),
-) -> ChallengeOptionsResponse:
-    challenge_id, options = await auth_service.begin_add_passkey(
-        db, verifier, settings, user=ctx.user, session_scope=ctx.session.scope
-    )
-    return ChallengeOptionsResponse(challenge_id=challenge_id, options=options)
-
-
-@router.post("/passkeys/verify", response_model=AuthSessionResponse)
-async def add_passkey_verify(
-    request: Request,
-    response: Response,
-    payload: AddPasskeyVerifyRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-    db: AsyncSession = Depends(get_db),
-    verifier: WebAuthnVerifier = Depends(get_webauthn_verifier),
-    settings: Settings = Depends(get_settings),
-) -> AuthSessionResponse:
-    _, new_session, new_raw_token = await auth_service.complete_add_passkey(
-        db,
-        verifier,
-        settings,
-        user=ctx.user,
-        current_session=ctx.session,
-        challenge_id=payload.challenge_id,
-        credential=payload.credential,
-        nickname=payload.nickname,
-        user_agent=request.headers.get("User-Agent"),
-    )
-    if new_raw_token is not None:
-        _set_session_cookie(response, new_raw_token, new_session, settings)
-    return AuthSessionResponse(
-        user=_user_profile(ctx.user),
-        scope=new_session.scope,
-        csrf_token=new_session.csrf_token,
-        session_id=new_session.id,
-        expires_at=new_session.expires_at,
-    )
-
-
-@router.delete("/passkeys/{passkey_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def remove_passkey(
-    passkey_id: UUID,
-    ctx: AuthContext = Depends(require_full_session),
-    db: AsyncSession = Depends(get_db),
-) -> None:
-    await auth_service.delete_passkey(db, user_id=ctx.user.id, passkey_id=passkey_id)
 
 
 @router.post("/recovery/regenerate", response_model=RecoveryCodesRegenerateResponse)

@@ -1,6 +1,6 @@
-"""Stateful property-based verification of the auth, referral, passkey, and recovery model."""
+"""Stateful property-based verification of password, referral, recovery, and session invariants."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from uuid import UUID, uuid4
 
 from hypothesis import settings
@@ -18,27 +18,9 @@ class ReferralModel:
 
 
 @dataclass
-class PasskeyModel:
-    id: UUID
-    user_id: UUID
-    sign_count: int = 0
-
-
-@dataclass
-class ChallengeModel:
-    id: UUID
-    purpose: str
-    user_id: UUID | None
-    referral_id: UUID | None = None
-    consumed: bool = False
-    expired: bool = False
-
-
-@dataclass
 class SessionModel:
     id: UUID
     user_id: UUID
-    scope: str
     revoked: bool = False
     expired: bool = False
 
@@ -54,15 +36,13 @@ class RecoveryCodeModel:
 class UserModel:
     id: UUID
     handle: str
-    passkeys: list[PasskeyModel] = field(default_factory=list)
+    password: str
 
 
 class AuthStateMachine(RuleBasedStateMachine):
     referrals = Bundle("referrals")
     users = Bundle("users")
     sessions = Bundle("sessions")
-    challenges = Bundle("challenges")
-    recovery_codes = Bundle("recovery_codes")
 
     def __init__(self) -> None:
         super().__init__()
@@ -70,11 +50,10 @@ class AuthStateMachine(RuleBasedStateMachine):
         self._users: dict[UUID, UserModel] = {}
         self._handles: set[str] = set()
         self._sessions: dict[UUID, SessionModel] = {}
-        self._challenges: dict[UUID, ChallengeModel] = {}
         self._recovery: dict[UUID, RecoveryCodeModel] = {}
 
-    def _can_access_full(self, session: SessionModel) -> bool:
-        return not session.revoked and not session.expired and session.scope == "full"
+    def _is_active_session(self, session: SessionModel) -> bool:
+        return not session.revoked and not session.expired
 
     @rule(target=referrals, max_uses=st.integers(min_value=1, max_value=3))
     def create_referral(self, max_uses: int) -> UUID:
@@ -86,82 +65,62 @@ class AuthStateMachine(RuleBasedStateMachine):
     def revoke_referral(self, ref_id: UUID) -> None:
         self._referrals[ref_id].revoked = True
 
-    @rule(target=challenges, ref_id=referrals)
-    def issue_register_challenge(self, ref_id: UUID) -> UUID:
-        ch = ChallengeModel(id=uuid4(), purpose="register", user_id=None, referral_id=ref_id)
-        self._challenges[ch.id] = ch
-        return ch.id
-
-    @rule(ch_id=challenges)
-    def expire_challenge(self, ch_id: UUID) -> None:
-        self._challenges[ch_id].expired = True
-
-    @rule(target=users, ch_id=challenges, suffix=st.integers(min_value=1, max_value=10_000))
-    def complete_registration(self, ch_id: UUID, suffix: int) -> UUID:
-        ch = self._challenges[ch_id]
+    @rule(target=users, ref_id=referrals, suffix=st.integers(min_value=1, max_value=10_000))
+    def register_user(self, ref_id: UUID, suffix: int) -> UUID:
+        ref = self._referrals[ref_id]
         handle = f"user_{suffix}"
-        if ch.purpose != "register" or ch.consumed or ch.expired:
-            return next(iter(self._users), uuid4())
-        ch.consumed = True
-
-        assert ch.referral_id is not None
-        ref = self._referrals[ch.referral_id]
         if ref.revoked or ref.expired or ref.uses >= ref.max_uses or handle in self._handles:
             return next(iter(self._users), uuid4())
 
         ref.uses += 1
         uid = uuid4()
-        pk = PasskeyModel(id=uuid4(), user_id=uid, sign_count=1)
-        self._users[uid] = UserModel(id=uid, handle=handle, passkeys=[pk])
+        self._users[uid] = UserModel(id=uid, handle=handle, password=f"initial-pass-{suffix}")
         self._handles.add(handle)
-        code = RecoveryCodeModel(id=uuid4(), user_id=uid)
-        self._recovery[code.id] = code
-        sess = SessionModel(id=uuid4(), user_id=uid, scope="full")
+        rc = RecoveryCodeModel(id=uuid4(), user_id=uid)
+        self._recovery[rc.id] = rc
+        sess = SessionModel(id=uuid4(), user_id=uid)
         self._sessions[sess.id] = sess
         return uid
 
-    @rule(target=sessions, uid=users, next_count=st.integers(min_value=0, max_value=20))
-    def login_with_passkey(self, uid: UUID, next_count: int) -> UUID:
+    @rule(target=sessions, uid=users, wrong_pw=st.booleans())
+    def login(self, uid: UUID, wrong_pw: bool) -> UUID:
         user = self._users.get(uid)
-        if user is None or not user.passkeys:
+        if user is None:
             return next(iter(self._sessions), uuid4())
-        pk = user.passkeys[0]
-        # W3C monotonicity rule: non-zero counter must strictly increase.
-        if (pk.sign_count > 0 or next_count > 0) and next_count <= pk.sign_count:
+        attempt = user.password + ("wrong" if wrong_pw else "")
+        if attempt != user.password:
             return next(iter(self._sessions), uuid4())
-        pk.sign_count = next_count
-        sess = SessionModel(id=uuid4(), user_id=uid, scope="full")
+        sess = SessionModel(id=uuid4(), user_id=uid)
         self._sessions[sess.id] = sess
         return sess.id
 
-    @rule(target=sessions, uid=users)
-    def redeem_recovery(self, uid: UUID) -> UUID:
+    @rule(target=sessions, uid=users, suffix=st.integers(min_value=1, max_value=10_000))
+    def reset_password_via_recovery(self, uid: UUID, suffix: int) -> UUID:
+        user = self._users.get(uid)
+        if user is None:
+            return next(iter(self._sessions), uuid4())
         for rc in self._recovery.values():
             if rc.user_id == uid and not rc.used:
                 rc.used = True
-                sess = SessionModel(id=uuid4(), user_id=uid, scope="recovery_rebind")
+                user.password = f"recovered-pass-{suffix}"
+                for existing in self._sessions.values():
+                    if existing.user_id == uid:
+                        existing.revoked = True
+                sess = SessionModel(id=uuid4(), user_id=uid)
                 self._sessions[sess.id] = sess
                 return sess.id
         return next(iter(self._sessions), uuid4())
 
-    @rule(sess_id=sessions)
-    def enroll_passkey_and_upgrade(self, sess_id: UUID) -> None:
+    @rule(sess_id=sessions, suffix=st.integers(min_value=1, max_value=10_000))
+    def change_password(self, sess_id: UUID, suffix: int) -> None:
         sess = self._sessions.get(sess_id)
-        if sess is None or sess.revoked or sess.expired:
+        if sess is None or not self._is_active_session(sess):
             return
         user = self._users[sess.user_id]
-        user.passkeys.append(PasskeyModel(id=uuid4(), user_id=user.id, sign_count=0))
-        if sess.scope == "recovery_rebind":
-            sess.revoked = True
-            upgraded = SessionModel(id=uuid4(), user_id=user.id, scope="full")
-            self._sessions[upgraded.id] = upgraded
-
-    @rule(uid=users)
-    def attempt_delete_passkey(self, uid: UUID) -> None:
-        user = self._users.get(uid)
-        if user is None or len(user.passkeys) <= 1:
-            return
-        user.passkeys.pop()
+        user.password = f"changed-pass-{suffix}"
+        for other in self._sessions.values():
+            if other.user_id == user.id and other.id != sess.id:
+                other.revoked = True
 
     @rule(sess_id=sessions)
     def revoke_session(self, sess_id: UUID) -> None:
@@ -175,17 +134,15 @@ class AuthStateMachine(RuleBasedStateMachine):
             assert 0 <= ref.uses <= ref.max_uses
 
     @invariant()
-    def every_user_keeps_at_least_one_passkey(self) -> None:
-        for user in self._users.values():
-            assert len(user.passkeys) >= 1
+    def revoked_or_expired_sessions_never_active(self) -> None:
+        for sess in self._sessions.values():
+            if sess.revoked or sess.expired:
+                assert not self._is_active_session(sess)
 
     @invariant()
-    def recovery_sessions_never_have_full_access(self) -> None:
-        for sess in self._sessions.values():
-            if sess.scope == "recovery_rebind":
-                assert not self._can_access_full(sess)
-            if sess.revoked or sess.expired:
-                assert not self._can_access_full(sess)
+    def handles_are_unique(self) -> None:
+        handles = [u.handle for u in self._users.values()]
+        assert len(handles) == len(set(handles))
 
 
 TestAuthStateMachine = AuthStateMachine.TestCase

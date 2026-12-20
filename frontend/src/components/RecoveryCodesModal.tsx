@@ -30,7 +30,7 @@ export function RecoveryCodesModal({ codes, onDone }: Props) {
         <h2 className="text-lg font-semibold text-white">Save your recovery codes</h2>
         <p className="mt-1 text-sm text-slate-300">
           These 10 single-use codes are shown only once. Store them in a password manager in case
-          you lose your passkey device.
+          you forget your password.
         </p>
 
         <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-emerald-300">

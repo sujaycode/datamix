@@ -1,5 +1,3 @@
-import { startRegistration } from "@simplewebauthn/browser";
-import type { PublicKeyCredentialCreationOptionsJSON } from "@simplewebauthn/browser";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
@@ -12,17 +10,18 @@ function formatMB(bytes: number): string {
 }
 
 export function SettingsPage() {
-  const { session, applySession } = useAuth();
+  const { session } = useAuth();
   const queryClient = useQueryClient();
 
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [llmMessage, setLlmMessage] = useState<string | null>(null);
-  const [passkeyName, setPasskeyName] = useState("");
-  const [passkeyError, setPasskeyError] = useState<string | null>(null);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordMessage, setPasswordMessage] = useState<string | null>(null);
   const [newRecoveryCodes, setNewRecoveryCodes] = useState<string[] | null>(null);
 
   const llmQuery = useQuery({ queryKey: ["llm-settings"], queryFn: api.getLLMSettings });
-  const passkeysQuery = useQuery({ queryKey: ["passkeys"], queryFn: api.listPasskeys });
   const sessionsQuery = useQuery({ queryKey: ["sessions"], queryFn: api.listSessions });
 
   const saveLlm = useMutation({
@@ -50,6 +49,23 @@ export function SettingsPage() {
     onError: (err) => setLlmMessage(err instanceof ApiError ? err.message : "Test failed"),
   });
 
+  const changePasswordMutation = useMutation({
+    mutationFn: () =>
+      api.changePassword({
+        current_password: currentPassword,
+        new_password: newPassword,
+      }),
+    onSuccess: async () => {
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setPasswordMessage("Password updated. Other active sessions were signed out.");
+      await queryClient.invalidateQueries({ queryKey: ["sessions"] });
+    },
+    onError: (err) =>
+      setPasswordMessage(err instanceof ApiError ? err.message : "Password update failed"),
+  });
+
   const onSaveKey = (e: FormEvent) => {
     e.preventDefault();
     const configured = llmQuery.data?.configured ?? false;
@@ -60,31 +76,19 @@ export function SettingsPage() {
     });
   };
 
-  const onAddPasskey = async () => {
-    setPasskeyError(null);
-    try {
-      const { challenge_id, options } = await api.addPasskeyOptions();
-      const attestation = await startRegistration({
-        optionsJSON: options as unknown as PublicKeyCredentialCreationOptionsJSON,
-      });
-      const updated = await api.addPasskeyVerify({
-        challenge_id,
-        credential: attestation,
-        nickname: passkeyName.trim() || "Additional Device",
-      });
-      applySession(updated);
-      setPasskeyName("");
-      await queryClient.invalidateQueries({ queryKey: ["passkeys"] });
-    } catch (err) {
-      setPasskeyError(err instanceof ApiError ? err.message : "Could not add passkey");
+  const onChangePassword = (e: FormEvent) => {
+    e.preventDefault();
+    setPasswordMessage(null);
+    if (newPassword.length < 12) {
+      setPasswordMessage("New password must be at least 12 characters.");
+      return;
     }
+    if (newPassword !== confirmPassword) {
+      setPasswordMessage("New passwords do not match.");
+      return;
+    }
+    changePasswordMutation.mutate();
   };
-
-  const deletePasskey = useMutation({
-    mutationFn: api.deletePasskey,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["passkeys"] }),
-    onError: (err) => setPasskeyError(err instanceof ApiError ? err.message : "Delete failed"),
-  });
 
   const revokeSession = useMutation({
     mutationFn: api.revokeSession,
@@ -182,7 +186,7 @@ export function SettingsPage() {
 
       <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-semibold text-white">Passkeys & recovery</h2>
+          <h2 className="text-base font-semibold text-white">Password & recovery codes</h2>
           <button
             type="button"
             onClick={() => regenerateCodes.mutate()}
@@ -192,47 +196,45 @@ export function SettingsPage() {
           </button>
         </div>
 
-        <div className="space-y-2">
-          {passkeysQuery.data?.map((pk) => (
-            <div
-              key={pk.id}
-              className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 px-3 py-2.5 text-sm"
-            >
-              <div>
-                <p className="font-medium text-white">{pk.nickname}</p>
-                <p className="text-xs text-slate-500">
-                  Added {new Date(pk.created_at).toLocaleDateString()}
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={(passkeysQuery.data?.length ?? 0) <= 1}
-                onClick={() => deletePasskey.mutate(pk.id)}
-                className="text-xs text-rose-400 hover:underline disabled:opacity-30"
-              >
-                Remove
-              </button>
-            </div>
-          ))}
-        </div>
-
-        <div className="flex flex-col gap-2 sm:flex-row">
+        <form onSubmit={onChangePassword} className="grid gap-2.5 sm:grid-cols-3">
           <input
-            type="text"
-            value={passkeyName}
-            onChange={(e) => setPasskeyName(e.target.value)}
-            placeholder="Label (e.g. Phone, Laptop)"
-            className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            type="password"
+            required
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            placeholder="Current password"
+            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+          />
+          <input
+            type="password"
+            required
+            minLength={12}
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="New password (12+ chars)"
+            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+          />
+          <input
+            type="password"
+            required
+            minLength={12}
+            autoComplete="new-password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            placeholder="Confirm new password"
+            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
           />
           <button
-            type="button"
-            onClick={onAddPasskey}
-            className="rounded-lg border border-sky-500/50 bg-sky-500/10 px-4 py-2 text-sm font-medium text-sky-300 hover:bg-sky-500/20"
+            type="submit"
+            disabled={changePasswordMutation.isPending}
+            className="sm:col-span-3 rounded-lg border border-sky-500/50 bg-sky-500/10 px-4 py-2 text-sm font-medium text-sky-300 hover:bg-sky-500/20 disabled:opacity-50"
           >
-            + Add passkey
+            Update password
           </button>
-        </div>
-        {passkeyError && <p className="text-xs text-rose-300">{passkeyError}</p>}
+        </form>
+        {passwordMessage && <p className="text-xs text-sky-300">{passwordMessage}</p>}
       </section>
 
       <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">

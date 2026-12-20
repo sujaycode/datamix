@@ -1,5 +1,3 @@
-import { startRegistration } from "@simplewebauthn/browser";
-import type { PublicKeyCredentialCreationOptionsJSON } from "@simplewebauthn/browser";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
@@ -15,7 +13,8 @@ export function RegisterPage() {
   const [referralCode, setReferralCode] = useState(params.get("code") ?? "");
   const [handle, setHandle] = useState("");
   const [displayName, setDisplayName] = useState("");
-  const [nickname, setNickname] = useState("Primary Device");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
@@ -23,20 +22,22 @@ export function RegisterPage() {
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (password.length < 12) {
+      setError("Password must be at least 12 characters.");
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+
     setBusy(true);
     try {
-      const { challenge_id, options } = await api.registerOptions({
+      const result = await api.register({
         referral_code: referralCode.trim(),
         handle: handle.trim(),
         display_name: displayName.trim(),
-      });
-      const attestation = await startRegistration({
-        optionsJSON: options as unknown as PublicKeyCredentialCreationOptionsJSON,
-      });
-      const result = await api.registerVerify({
-        challenge_id,
-        credential: attestation,
-        nickname: nickname.trim() || "Passkey",
+        password,
       });
       applySession(result);
       setRecoveryCodes(result.recovery_codes);
@@ -50,7 +51,7 @@ export function RegisterPage() {
   return (
     <div className="mx-auto mt-8 max-w-sm rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
       <h1 className="text-xl font-semibold text-white">Create your profile</h1>
-      <p className="mt-1 text-sm text-slate-400">Invite-only registration with a passkey.</p>
+      <p className="mt-1 text-sm text-slate-400">Invite-only registration.</p>
 
       <form onSubmit={onSubmit} className="mt-5 space-y-3.5">
         <div>
@@ -69,11 +70,12 @@ export function RegisterPage() {
 
         <div>
           <label htmlFor="handle" className="block text-xs font-medium text-slate-300">
-            Handle
+            Username (handle)
           </label>
           <input
             id="handle"
             required
+            autoComplete="username"
             value={handle}
             onChange={(e) => setHandle(e.target.value)}
             placeholder="alice"
@@ -96,13 +98,33 @@ export function RegisterPage() {
         </div>
 
         <div>
-          <label htmlFor="nickname" className="block text-xs font-medium text-slate-300">
-            Passkey device label
+          <label htmlFor="reg-password" className="block text-xs font-medium text-slate-300">
+            Password (min 12 characters)
           </label>
           <input
-            id="nickname"
-            value={nickname}
-            onChange={(e) => setNickname(e.target.value)}
+            id="reg-password"
+            type="password"
+            required
+            minLength={12}
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="reg-confirm" className="block text-xs font-medium text-slate-300">
+            Confirm password
+          </label>
+          <input
+            id="reg-confirm"
+            type="password"
+            required
+            minLength={12}
+            autoComplete="new-password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
             className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
           />
         </div>
@@ -118,7 +140,7 @@ export function RegisterPage() {
           disabled={busy}
           className="w-full rounded-lg bg-sky-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
         >
-          {busy ? "Creating passkey..." : "Register with Passkey"}
+          {busy ? "Creating profile..." : "Create profile"}
         </button>
       </form>
 

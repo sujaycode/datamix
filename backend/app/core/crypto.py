@@ -10,6 +10,27 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 _CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _NONCE_BYTES = 12
 _hasher = PasswordHasher()
+# Equalizes login latency when a handle does not exist.
+_DUMMY_PASSWORD_HASH = _hasher.hash("dummy-timing-equalization-secret")
+
+
+def hash_password(password: str) -> str:
+    return _hasher.hash(password)
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    try:
+        return _hasher.verify(stored_hash, password)
+    except (VerifyMismatchError, InvalidHashError):
+        return False
+
+
+def verify_dummy_password(password: str) -> None:
+    verify_password(password, _DUMMY_PASSWORD_HASH)
+
+
+def password_needs_rehash(stored_hash: str) -> bool:
+    return _hasher.check_needs_rehash(stored_hash)
 
 
 def generate_opaque_token() -> str:

@@ -17,15 +17,9 @@ class Settings(BaseSettings):
     psycopg_database_url: str | None = None
     app_master_key: str
 
-    webauthn_rp_id: str = "localhost"
-    webauthn_rp_name: str = "datamix"
-    webauthn_origin: str = "http://localhost:8080"
-
     session_cookie_name: str = "datamix_session"
     cookie_secure: bool = False
     session_ttl_days: int = 14
-    recovery_session_ttl_minutes: int = 10
-    challenge_ttl_minutes: int = 5
 
     uploads_dir: Path = Path("uploads")
     model_cache_dir: Path = Path("data/models")

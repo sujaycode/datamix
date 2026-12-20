@@ -17,22 +17,13 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from app.api.deps import (
-    get_embedding_provider,
-    get_job_enqueuer,
-    get_storage,
-    get_webauthn_verifier,
-)
+from app.api.deps import get_embedding_provider, get_job_enqueuer, get_storage
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.core.storage import LocalDiskStorage
 from app.main import create_app
 from app.ml.embeddings import EMBEDDING_DIM, l2_normalize
 from app.models import Base
-from app.services.webauthn import (
-    VerifiedAuthenticationResult,
-    VerifiedRegistrationResult,
-)
 
 TEST_DB_URL = os.environ.get(
     "TEST_DATABASE_URL",
@@ -40,10 +31,6 @@ TEST_DB_URL = os.environ.get(
 )
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
-
-
-def _b64u(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
 class DeterministicEmbeddingProvider:
@@ -71,78 +58,14 @@ class RecordingJobEnqueuer:
         self.ocr_attachment_ids.append(attachment_id)
 
 
-class FakeWebAuthnVerifier:
-    def create_registration_options(
-        self,
-        *,
-        user_id: UUID,
-        handle: str,
-        display_name: str,
-        challenge: bytes,
-        exclude_credential_ids: list[bytes],
-    ) -> dict[str, Any]:
-        return {
-            "challenge": _b64u(challenge),
-            "rp": {"id": "localhost", "name": "datamix"},
-            "user": {"id": _b64u(user_id.bytes), "name": handle, "displayName": display_name},
-            "excludeCredentials": [_b64u(c) for c in exclude_credential_ids],
-        }
-
-    def verify_registration(
-        self,
-        *,
-        credential: dict[str, Any],
-        expected_challenge: bytes,
-    ) -> VerifiedRegistrationResult:
-        if credential.get("challenge") != _b64u(expected_challenge):
-            raise ValueError("Challenge mismatch")
-        raw_id = str(credential["id"])
-        padding = "=" * (-len(raw_id) % 4)
-        cred_id = base64.urlsafe_b64decode(raw_id + padding)
-        return VerifiedRegistrationResult(
-            credential_id=cred_id,
-            public_key=b"fake-pubkey-" + cred_id,
-            sign_count=int(credential.get("sign_count", 1)),
-            backup_eligible=True,
-            backup_state=True,
-            transports=["internal"],
-        )
-
-    def create_authentication_options(
-        self,
-        *,
-        challenge: bytes,
-        allow_credential_ids: list[bytes],
-    ) -> dict[str, Any]:
-        return {
-            "challenge": _b64u(challenge),
-            "allowCredentials": [_b64u(c) for c in allow_credential_ids],
-        }
-
-    def verify_authentication(
-        self,
-        *,
-        credential: dict[str, Any],
-        expected_challenge: bytes,
-        public_key: bytes,
-        current_sign_count: int,
-    ) -> VerifiedAuthenticationResult:
-        _ = public_key
-        if credential.get("challenge") != _b64u(expected_challenge):
-            raise ValueError("Challenge mismatch")
-        new_count = int(credential.get("sign_count", current_sign_count + 1))
-        if (current_sign_count > 0 or new_count > 0) and new_count <= current_sign_count:
-            raise ValueError("Sign count rollback detected")
-        return VerifiedAuthenticationResult(new_sign_count=new_count, backup_state=True)
-
-
 @pytest.fixture
 async def db_engine() -> AsyncIterator[AsyncEngine]:
     engine = create_async_engine(TEST_DB_URL, pool_pre_ping=True)
     try:
         async with engine.begin() as conn:
+            await conn.execute(text("DROP SCHEMA public CASCADE"))
+            await conn.execute(text("CREATE SCHEMA public"))
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-            await conn.run_sync(Base.metadata.drop_all)
             await conn.run_sync(Base.metadata.create_all)
     except OSError as exc:
         await engine.dispose()
@@ -161,8 +84,6 @@ def test_settings(tmp_path: Path) -> Settings:
     return Settings(
         database_url=TEST_DB_URL,
         app_master_key=base64.urlsafe_b64encode(os.urandom(32)).decode("ascii"),
-        webauthn_rp_id="localhost",
-        webauthn_origin="http://localhost:8080",
         cookie_secure=False,
         uploads_dir=tmp_path / "uploads",
         model_cache_dir=tmp_path / "models",
@@ -180,7 +101,6 @@ async def app_ctx(
 ) -> AsyncIterator[tuple[Any, async_sessionmaker[AsyncSession], Settings, LocalDiskStorage]]:
     app = create_app(enable_lifespan=False)
     storage = LocalDiskStorage(test_settings.uploads_dir)
-    verifier = FakeWebAuthnVerifier()
     embedder = DeterministicEmbeddingProvider()
     enqueuer = RecordingJobEnqueuer()
 
@@ -191,7 +111,6 @@ async def app_ctx(
     app.dependency_overrides[get_db] = _override_db
     app.dependency_overrides[get_settings] = lambda: test_settings
     app.dependency_overrides[get_storage] = lambda: storage
-    app.dependency_overrides[get_webauthn_verifier] = lambda: verifier
     app.dependency_overrides[get_embedding_provider] = lambda: embedder
     app.dependency_overrides[get_job_enqueuer] = lambda: enqueuer
     app.state.limiter.enabled = False

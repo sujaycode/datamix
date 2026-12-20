@@ -30,7 +30,6 @@ function RequireFullAuth({ children }: { children: React.ReactNode }) {
   const { session, isLoading } = useAuth();
   if (isLoading) return <p className="p-6 text-sm text-slate-400">Loading...</p>;
   if (!session) return <Navigate to="/login" replace />;
-  if (session.scope === "recovery_rebind") return <Navigate to="/recover" replace />;
   return <>{children}</>;
 }
 

@@ -2,7 +2,6 @@ import type {
   AttachmentItem,
   AuthSession,
   CalibrationAnalytics,
-  ChallengeOptionsResponse,
   ClaimType,
   CompanyItem,
   CreateReferralResponse,
@@ -13,9 +12,8 @@ import type {
   HybridSearchResponse,
   LLMSettings,
   LLMTestResult,
-  PasskeyItem,
   ReferralCodeItem,
-  RegisterVerifyResponse,
+  RegisterResponse,
   SessionItem,
   SignalItem,
   SignalOutcome,
@@ -99,52 +97,35 @@ export const api = {
   getMe: () => request<AuthSession>("/api/v1/auth/me"),
   logout: () => request<void>("/api/v1/auth/logout", { method: "POST" }),
 
-  registerOptions: (body: { handle: string; display_name: string; referral_code: string }) =>
-    request<ChallengeOptionsResponse>("/api/v1/auth/register/options", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  registerVerify: (body: {
-    challenge_id: string;
-    credential: unknown;
-    nickname: string;
+  register: (body: {
+    handle: string;
+    display_name: string;
+    password: string;
+    referral_code: string;
   }) =>
-    request<RegisterVerifyResponse>("/api/v1/auth/register/verify", {
+    request<RegisterResponse>("/api/v1/auth/register", {
       method: "POST",
       body: JSON.stringify(body),
     }),
 
-  loginOptions: (handle: string | null) =>
-    request<ChallengeOptionsResponse>("/api/v1/auth/login/options", {
-      method: "POST",
-      body: JSON.stringify({ handle }),
-    }),
-  loginVerify: (body: { challenge_id: string; credential: unknown }) =>
-    request<AuthSession>("/api/v1/auth/login/verify", {
+  login: (body: { handle: string; password: string }) =>
+    request<AuthSession>("/api/v1/auth/login", {
       method: "POST",
       body: JSON.stringify(body),
     }),
 
-  redeemRecovery: (body: { handle: string; recovery_code: string }) =>
-    request<AuthSession>("/api/v1/auth/recovery/redeem", {
+  recoveryReset: (body: { handle: string; recovery_code: string; new_password: string }) =>
+    request<AuthSession>("/api/v1/auth/recovery/reset", {
       method: "POST",
       body: JSON.stringify(body),
     }),
 
-  listPasskeys: () => request<PasskeyItem[]>("/api/v1/auth/passkeys"),
-  addPasskeyOptions: () =>
-    request<ChallengeOptionsResponse>("/api/v1/auth/passkeys/options", { method: "POST" }),
-  addPasskeyVerify: (body: {
-    challenge_id: string;
-    credential: unknown;
-    nickname: string;
-  }) =>
-    request<AuthSession>("/api/v1/auth/passkeys/verify", {
+  changePassword: (body: { current_password: string; new_password: string }) =>
+    request<void>("/api/v1/auth/password", {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  deletePasskey: (id: string) =>
-    request<void>(`/api/v1/auth/passkeys/${id}`, { method: "DELETE" }),
+
   regenerateRecoveryCodes: () =>
     request<{ recovery_codes: string[] }>("/api/v1/auth/recovery/regenerate", {
       method: "POST",

@@ -11,7 +11,7 @@ from app.core.db import get_sessionmaker
 from app.core.storage import LocalDiskStorage
 from app.ml.embeddings import FastEmbedProvider
 from app.ml.ocr import RapidOcrProvider
-from app.models.tables import Session, WebAuthnChallenge
+from app.models.tables import Session
 from app.services.intel import process_attachment_ocr
 
 
@@ -33,18 +33,13 @@ async def cleanup_expired_auth(timestamp: int) -> int:
     cutoff = now - timedelta(hours=24)
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as db:
-        res_challenges = await db.execute(
-            delete(WebAuthnChallenge)
-            .where(WebAuthnChallenge.expires_at < now)
-            .returning(WebAuthnChallenge.id)
-        )
         res_sessions = await db.execute(
             delete(Session)
             .where(or_(Session.expires_at < cutoff, Session.revoked_at < cutoff))
             .returning(Session.id)
         )
         await db.commit()
-    return len(res_challenges.all()) + len(res_sessions.all())
+    return len(res_sessions.all())
 
 
 _ocr_provider: RapidOcrProvider | None = None

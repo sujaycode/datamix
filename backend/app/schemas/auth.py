@@ -1,6 +1,5 @@
 import re
 from datetime import datetime
-from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
@@ -17,9 +16,18 @@ def normalize_handle(value: str) -> str:
     return cleaned
 
 
-class RegisterOptionsRequest(BaseModel):
+def validate_password_strength(value: str) -> str:
+    if len(value) < 12 or len(value) > 128:
+        raise ValueError("Password must be between 12 and 128 characters")
+    if value.strip() == "":
+        raise ValueError("Password cannot be only whitespace")
+    return value
+
+
+class RegisterRequest(BaseModel):
     handle: str = Field(min_length=3, max_length=32)
     display_name: str = Field(min_length=1, max_length=120)
+    password: str = Field(min_length=12, max_length=128)
     referral_code: str = Field(min_length=6, max_length=64)
 
     @field_validator("handle")
@@ -35,16 +43,46 @@ class RegisterOptionsRequest(BaseModel):
             raise ValueError("Display name cannot be blank")
         return cleaned
 
+    @field_validator("password")
+    @classmethod
+    def _check_password(cls, value: str) -> str:
+        return validate_password_strength(value)
 
-class ChallengeOptionsResponse(BaseModel):
-    challenge_id: UUID
-    options: dict[str, Any]
+
+class LoginRequest(BaseModel):
+    handle: str = Field(min_length=3, max_length=32)
+    password: str = Field(min_length=1, max_length=128)
+
+    @field_validator("handle")
+    @classmethod
+    def _clean_handle(cls, value: str) -> str:
+        return normalize_handle(value)
 
 
-class RegisterVerifyRequest(BaseModel):
-    challenge_id: UUID
-    credential: dict[str, Any]
-    nickname: str = Field(default="Passkey", min_length=1, max_length=120)
+class RecoveryResetRequest(BaseModel):
+    handle: str = Field(min_length=3, max_length=32)
+    recovery_code: str = Field(min_length=8, max_length=64)
+    new_password: str = Field(min_length=12, max_length=128)
+
+    @field_validator("handle")
+    @classmethod
+    def _clean_handle(cls, value: str) -> str:
+        return normalize_handle(value)
+
+    @field_validator("new_password")
+    @classmethod
+    def _check_new_password(cls, value: str) -> str:
+        return validate_password_strength(value)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def _check_new_password(cls, value: str) -> str:
+        return validate_password_strength(value)
 
 
 class UserProfileResponse(BaseModel):
@@ -65,50 +103,8 @@ class AuthSessionResponse(BaseModel):
     expires_at: datetime
 
 
-class RegisterVerifyResponse(AuthSessionResponse):
+class RegisterResponse(AuthSessionResponse):
     recovery_codes: list[str]
-
-
-class LoginOptionsRequest(BaseModel):
-    handle: str | None = Field(default=None, max_length=32)
-
-    @field_validator("handle")
-    @classmethod
-    def _clean_optional_handle(cls, value: str | None) -> str | None:
-        if value is None or not value.strip():
-            return None
-        return normalize_handle(value)
-
-
-class LoginVerifyRequest(BaseModel):
-    challenge_id: UUID
-    credential: dict[str, Any]
-
-
-class RecoveryRedeemRequest(BaseModel):
-    handle: str = Field(min_length=3, max_length=32)
-    recovery_code: str = Field(min_length=8, max_length=64)
-
-    @field_validator("handle")
-    @classmethod
-    def _clean_handle(cls, value: str) -> str:
-        return normalize_handle(value)
-
-
-class AddPasskeyVerifyRequest(BaseModel):
-    challenge_id: UUID
-    credential: dict[str, Any]
-    nickname: str = Field(default="Passkey", min_length=1, max_length=120)
-
-
-class PasskeyResponse(BaseModel):
-    id: UUID
-    nickname: str
-    transports: list[str]
-    backup_eligible: bool
-    backup_state: bool
-    created_at: datetime
-    last_used_at: datetime | None
 
 
 class SessionInfoResponse(BaseModel):

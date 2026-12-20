@@ -59,29 +59,14 @@ export interface UserProfile {
 
 export interface AuthSession {
   user: UserProfile;
-  scope: "full" | "recovery_rebind";
+  scope: "full";
   csrf_token: string;
   session_id: string;
   expires_at: string;
 }
 
-export interface RegisterVerifyResponse extends AuthSession {
+export interface RegisterResponse extends AuthSession {
   recovery_codes: string[];
-}
-
-export interface ChallengeOptionsResponse {
-  challenge_id: string;
-  options: Record<string, unknown>;
-}
-
-export interface PasskeyItem {
-  id: string;
-  nickname: string;
-  transports: string[];
-  backup_eligible: boolean;
-  backup_state: boolean;
-  created_at: string;
-  last_used_at: string | null;
 }
 
 export interface SessionItem {
