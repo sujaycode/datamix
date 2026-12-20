@@ -66,6 +66,13 @@ class SignalCreateRequest(BaseModel):
         return cleaned or None
 
 
+class SignalOutcomeResponse(BaseModel):
+    verdict: str
+    notes: str | None = None
+    resolved_at: datetime
+    updated_at: datetime
+
+
 class SignalResponse(BaseModel):
     id: UUID
     body: str
@@ -76,6 +83,7 @@ class SignalResponse(BaseModel):
     reference_period: str | None = None
     companies: list[EntityRef] = Field(default_factory=list)
     themes: list[EntityRef] = Field(default_factory=list)
+    outcome: SignalOutcomeResponse | None = None
     local_only: bool
     occurred_at: datetime
     created_at: datetime

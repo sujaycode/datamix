@@ -1,10 +1,14 @@
 import type {
   AttachmentItem,
   AuthSession,
+  CalibrationAnalytics,
   ChallengeOptionsResponse,
   ClaimType,
   CompanyItem,
   CreateReferralResponse,
+  CredibilityMatrix,
+  EntityGraph,
+  EvidenceStance,
   HybridSearchResponse,
   LLMSettings,
   LLMTestResult,
@@ -13,9 +17,17 @@ import type {
   RegisterVerifyResponse,
   SessionItem,
   SignalItem,
+  SignalOutcome,
+  SignalVerdict,
   SourceItem,
   SourceKind,
   ThemeItem,
+  ThesisAction,
+  ThesisDetail,
+  ThesisItem,
+  ThesisOutcome,
+  ThesisStatus,
+  ThesisVerdict,
   TimelineResponse,
   VantageKind,
 } from "./types";
@@ -239,6 +251,76 @@ export const api = {
 
   getTimeline: (entityType: "companies" | "themes" | "sources", entityId: string) =>
     request<TimelineResponse>(`/api/v1/timelines/${entityType}/${entityId}`),
+
+  upsertSignalOutcome: (
+    signalId: string,
+    body: { verdict: SignalVerdict; notes?: string | null },
+  ) =>
+    request<SignalOutcome>(`/api/v1/signals/${signalId}/outcome`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  deleteSignalOutcome: (signalId: string) =>
+    request<void>(`/api/v1/signals/${signalId}/outcome`, { method: "DELETE" }),
+
+  listTheses: () => request<ThesisItem[]>("/api/v1/theses"),
+  getThesis: (id: string) => request<ThesisDetail>(`/api/v1/theses/${id}`),
+  createThesis: (body: {
+    title: string;
+    summary?: string | null;
+    action: ThesisAction;
+    status?: ThesisStatus;
+    company_id?: string | null;
+    theme_id?: string | null;
+    initial_confidence: number;
+    review_at?: string | null;
+  }) =>
+    request<ThesisDetail>("/api/v1/theses", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateThesis: (
+    id: string,
+    body: {
+      title?: string;
+      summary?: string | null;
+      action?: ThesisAction;
+      status?: ThesisStatus;
+      initial_confidence?: number;
+    },
+  ) =>
+    request<ThesisDetail>(`/api/v1/theses/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteThesis: (id: string) => request<void>(`/api/v1/theses/${id}`, { method: "DELETE" }),
+  attachThesisSignal: (
+    thesisId: string,
+    body: { signal_id: string; stance: EvidenceStance; note?: string | null },
+  ) =>
+    request<ThesisDetail>(`/api/v1/theses/${thesisId}/signals`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  detachThesisSignal: (thesisId: string, signalId: string) =>
+    request<void>(`/api/v1/theses/${thesisId}/signals/${signalId}`, { method: "DELETE" }),
+  upsertThesisOutcome: (
+    thesisId: string,
+    body: {
+      verdict: ThesisVerdict;
+      realized_return_pct?: number | null;
+      retrospective?: string | null;
+      close_thesis?: boolean;
+    },
+  ) =>
+    request<ThesisOutcome>(`/api/v1/theses/${thesisId}/outcome`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+
+  getCredibilityMatrix: () => request<CredibilityMatrix>("/api/v1/analytics/credibility-matrix"),
+  getCalibrationAnalytics: () => request<CalibrationAnalytics>("/api/v1/analytics/calibration"),
+  getEntityGraph: () => request<EntityGraph>("/api/v1/analytics/graph"),
 
   listReferrals: () => request<ReferralCodeItem[]>("/api/v1/admin/referrals"),
   createReferral: (body: {

@@ -17,6 +17,7 @@ from app.models.tables import (
     Company,
     Signal,
     SignalCompany,
+    SignalOutcome,
     SignalTheme,
     Source,
     Theme,
@@ -26,6 +27,7 @@ from app.schemas.signals import (
     AttachmentResponse,
     RelatedSignalResponse,
     SearchHitResponse,
+    SignalOutcomeResponse,
     SignalResponse,
 )
 
@@ -278,9 +280,19 @@ async def hydrate_signals(
     for sig_id, tid, tname in theme_rows:
         themes_by_signal[sig_id].append(EntityRef(id=tid, name=tname))
 
+    outcomes_by_signal: dict[UUID, SignalOutcome] = {}
+    for outcome in await db.scalars(
+        select(SignalOutcome).where(
+            SignalOutcome.owner_user_id == owner_user_id,
+            SignalOutcome.signal_id.in_(signal_ids),
+        )
+    ):
+        outcomes_by_signal[outcome.signal_id] = outcome
+
     results: list[SignalResponse] = []
     for sig in signals:
         src_obj = sources_by_id.get(sig.source_id) if sig.source_id else None
+        out_obj = outcomes_by_signal.get(sig.id)
         results.append(
             SignalResponse(
                 id=sig.id,
@@ -292,6 +304,16 @@ async def hydrate_signals(
                 reference_period=sig.reference_period,
                 companies=comps_by_signal[sig.id],
                 themes=themes_by_signal[sig.id],
+                outcome=(
+                    SignalOutcomeResponse(
+                        verdict=out_obj.verdict,
+                        notes=out_obj.notes,
+                        resolved_at=out_obj.resolved_at,
+                        updated_at=out_obj.updated_at,
+                    )
+                    if out_obj
+                    else None
+                ),
                 local_only=sig.local_only,
                 occurred_at=sig.occurred_at,
                 created_at=sig.created_at,

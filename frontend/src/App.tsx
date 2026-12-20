@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
 import { Layout } from "./components/Layout";
@@ -11,7 +12,13 @@ import { RecoverPage } from "./pages/RecoverPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { SearchPage } from "./pages/SearchPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { ThesesPage } from "./pages/ThesesPage";
+import { ThesisDetailPage } from "./pages/ThesisDetailPage";
 import { TimelinePage } from "./pages/TimelinePage";
+
+const AnalyticsPage = lazy(() =>
+  import("./pages/AnalyticsPage").then((m) => ({ default: m.AnalyticsPage })),
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -74,6 +81,34 @@ export function App() {
                 element={
                   <RequireFullAuth>
                     <TimelinePage />
+                  </RequireFullAuth>
+                }
+              />
+              <Route
+                path="/theses"
+                element={
+                  <RequireFullAuth>
+                    <ThesesPage />
+                  </RequireFullAuth>
+                }
+              />
+              <Route
+                path="/theses/:thesisId"
+                element={
+                  <RequireFullAuth>
+                    <ThesisDetailPage />
+                  </RequireFullAuth>
+                }
+              />
+              <Route
+                path="/analytics"
+                element={
+                  <RequireFullAuth>
+                    <Suspense
+                      fallback={<p className="p-6 text-sm text-slate-400">Loading analytics...</p>}
+                    >
+                      <AnalyticsPage />
+                    </Suspense>
                   </RequireFullAuth>
                 }
               />

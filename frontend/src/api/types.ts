@@ -135,6 +135,20 @@ export interface RelatedSignalItem {
   shared_themes: string[];
 }
 
+export type SignalVerdict = "confirmed" | "partially_true" | "refuted" | "inconclusive";
+export type ThesisAction = "invest" | "pass" | "watch" | "reduce" | "exit" | "other";
+export type ThesisStatus = "open" | "active" | "closed";
+export type EvidenceStance = "supports" | "contradicts" | "context";
+export type ThesisVerdict = "correct" | "partially_correct" | "incorrect" | "inconclusive";
+export type CredibilityTier = "unverified" | "low" | "medium" | "high";
+
+export interface SignalOutcome {
+  verdict: SignalVerdict;
+  notes: string | null;
+  resolved_at: string;
+  updated_at: string;
+}
+
 export interface SignalItem {
   id: string;
   body: string;
@@ -145,12 +159,146 @@ export interface SignalItem {
   reference_period: string | null;
   companies: EntityRef[];
   themes: EntityRef[];
+  outcome: SignalOutcome | null;
   local_only: boolean;
   occurred_at: string;
   created_at: string;
   updated_at: string;
   attachments: AttachmentItem[];
   related_signals: RelatedSignalItem[];
+}
+
+export interface ThesisOutcome {
+  verdict: ThesisVerdict;
+  realized_return_pct: number | null;
+  retrospective: string | null;
+  resolved_at: string;
+  updated_at: string;
+}
+
+export interface EvidenceSummary {
+  support_weight: number;
+  contradict_weight: number;
+  evidence_balance: number | null;
+  unique_sources_count: number;
+  max_source_share: number;
+  total_signals: number;
+  warnings: string[];
+}
+
+export interface ThesisItem {
+  id: string;
+  title: string;
+  summary: string | null;
+  action: ThesisAction;
+  status: ThesisStatus;
+  company: EntityRef | null;
+  theme: EntityRef | null;
+  initial_confidence: number;
+  review_at: string | null;
+  outcome: ThesisOutcome | null;
+  evidence_summary: EvidenceSummary;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ThesisEvidenceItem {
+  signal: SignalItem;
+  stance: EvidenceStance;
+  note: string | null;
+  source_credibility: number;
+  recency_factor: number;
+  vantage_factor: number;
+  echo_discount: number;
+  effective_weight: number;
+  attached_at: string;
+}
+
+export interface ThesisDetail extends ThesisItem {
+  evidence: ThesisEvidenceItem[];
+}
+
+export interface CredibilityCell {
+  source_id: string;
+  source_name: string;
+  domain_id: string | null;
+  domain_name: string;
+  mean: number;
+  ci_low: number;
+  ci_high: number;
+  tier: CredibilityTier;
+  effective_n: number;
+  resolved_count: number;
+  confirmed_count: number;
+  partially_true_count: number;
+  refuted_count: number;
+}
+
+export interface SourceCredibilityRollup {
+  source_id: string;
+  source_name: string;
+  kind: string;
+  default_vantage: string;
+  mean: number;
+  ci_low: number;
+  ci_high: number;
+  tier: CredibilityTier;
+  effective_n: number;
+  resolved_count: number;
+  confirmed_count: number;
+  partially_true_count: number;
+  refuted_count: number;
+}
+
+export interface CredibilityMatrix {
+  sources: SourceCredibilityRollup[];
+  domains: string[];
+  cells: CredibilityCell[];
+}
+
+export interface CalibrationBucket {
+  label: string;
+  lower: number;
+  upper: number;
+  count: number;
+  avg_confidence: number | null;
+  actual_rate: number | null;
+}
+
+export interface MonthlyVelocity {
+  month: string;
+  total: number;
+  confirmed: number;
+  refuted: number;
+}
+
+export interface CalibrationAnalytics {
+  scored_theses: number;
+  brier_score: number | null;
+  avg_confidence: number | null;
+  realized_accuracy: number | null;
+  buckets: CalibrationBucket[];
+  monthly_velocity: MonthlyVelocity[];
+}
+
+export interface GraphNode {
+  id: string;
+  entity_id: string;
+  label: string;
+  category: "source" | "company" | "theme" | "thesis";
+  weight: number;
+}
+
+export interface GraphEdge {
+  source: string;
+  target: string;
+  weight: number;
+  relation: string;
+}
+
+export interface EntityGraph {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
 }
 
 export interface SearchHitItem {

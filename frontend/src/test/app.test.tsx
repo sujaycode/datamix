@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -82,6 +83,12 @@ describe("SignalCard", () => {
       reference_period: "Q4 2026",
       companies: [{ id: "comp-1", name: "Acme AI" }],
       themes: [{ id: "theme-1", name: "Inference Economics" }],
+      outcome: {
+        verdict: "confirmed",
+        notes: null,
+        resolved_at: "2026-12-20T12:00:00Z",
+        updated_at: "2026-12-20T12:00:00Z",
+      },
       local_only: true,
       occurred_at: "2026-12-20T10:00:00Z",
       created_at: "2026-12-20T10:00:00Z",
@@ -103,10 +110,13 @@ describe("SignalCard", () => {
       related_signals: [],
     };
 
+    const qc = new QueryClient();
     render(
-      <MemoryRouter>
-        <SignalCard signal={sample} />
-      </MemoryRouter>,
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <SignalCard signal={sample} />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     expect(screen.getByRole("link", { name: "@Alex" })).toHaveAttribute(
@@ -122,5 +132,6 @@ describe("SignalCard", () => {
       "/timelines/themes/theme-1",
     );
     expect(screen.getByText("ARR reached 42M")).toBeInTheDocument();
+    expect(screen.getByText("confirmed")).toBeInTheDocument();
   });
 });

@@ -1,14 +1,45 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 
-import type { SignalItem } from "../api/types";
+import { api } from "../api/client";
+import type { SignalItem, SignalVerdict } from "../api/types";
 
 interface Props {
   signal: SignalItem;
   onDelete?: (id: string) => void;
   extraBadges?: React.ReactNode;
+  allowOutcomeEdit?: boolean;
 }
 
-export function SignalCard({ signal, onDelete, extraBadges }: Props) {
+const OUTCOME_STYLES: Record<SignalVerdict, string> = {
+  confirmed: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40",
+  partially_true: "bg-amber-500/20 text-amber-300 border-amber-500/40",
+  refuted: "bg-rose-500/20 text-rose-300 border-rose-500/40",
+  inconclusive: "bg-slate-700/60 text-slate-300 border-slate-600",
+};
+
+export function SignalCard({ signal, onDelete, extraBadges, allowOutcomeEdit = true }: Props) {
+  const queryClient = useQueryClient();
+
+  const outcomeMutation = useMutation({
+    mutationFn: async (verdict: string) => {
+      if (!verdict) {
+        await api.deleteSignalOutcome(signal.id);
+      } else {
+        await api.upsertSignalOutcome(signal.id, { verdict: verdict as SignalVerdict });
+      }
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["signals"] }),
+        queryClient.invalidateQueries({ queryKey: ["search"] }),
+        queryClient.invalidateQueries({ queryKey: ["timeline"] }),
+        queryClient.invalidateQueries({ queryKey: ["credibility-matrix"] }),
+        queryClient.invalidateQueries({ queryKey: ["calibration"] }),
+      ]);
+    },
+  });
+
   return (
     <article className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-2.5">
       <div className="flex items-start justify-between gap-3">
@@ -44,6 +75,14 @@ export function SignalCard({ signal, onDelete, extraBadges }: Props) {
             </span>
           )}
 
+          {signal.outcome && (
+            <span
+              className={`rounded-full border px-2 py-0.5 font-medium ${OUTCOME_STYLES[signal.outcome.verdict]}`}
+            >
+              {signal.outcome.verdict.replace("_", " ")}
+            </span>
+          )}
+
           {signal.local_only && (
             <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-300">
               Local only
@@ -55,15 +94,32 @@ export function SignalCard({ signal, onDelete, extraBadges }: Props) {
           <time className="text-slate-500">{new Date(signal.occurred_at).toLocaleString()}</time>
         </div>
 
-        {onDelete && (
-          <button
-            type="button"
-            onClick={() => onDelete(signal.id)}
-            className="text-xs text-slate-500 hover:text-rose-400"
-          >
-            Delete
-          </button>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          {allowOutcomeEdit && (
+            <select
+              aria-label="Signal outcome"
+              value={signal.outcome?.verdict ?? ""}
+              disabled={outcomeMutation.isPending}
+              onChange={(e) => outcomeMutation.mutate(e.target.value)}
+              className="rounded-md border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[11px] text-slate-300"
+            >
+              <option value="">Outcome…</option>
+              <option value="confirmed">Confirmed</option>
+              <option value="partially_true">Partially true</option>
+              <option value="refuted">Refuted</option>
+              <option value="inconclusive">Inconclusive</option>
+            </select>
+          )}
+          {onDelete && (
+            <button
+              type="button"
+              onClick={() => onDelete(signal.id)}
+              className="text-xs text-slate-500 hover:text-rose-400"
+            >
+              Delete
+            </button>
+          )}
+        </div>
       </div>
 
       <p className="whitespace-pre-wrap text-sm text-slate-100">{signal.body}</p>

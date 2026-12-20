@@ -14,9 +14,10 @@ from app.api.deps import (
 from app.core.db import get_db
 from app.core.storage import AttachmentStorage
 from app.ml.embeddings import EmbeddingProvider
-from app.models.tables import Attachment, Signal, SignalCompany, SignalTheme, User
+from app.models.tables import Attachment, Signal, SignalCompany, SignalOutcome, SignalTheme, User
 from app.schemas.entities import ClaimType, VantageKind
-from app.schemas.signals import SignalCreateRequest, SignalResponse
+from app.schemas.signals import SignalCreateRequest, SignalOutcomeResponse, SignalResponse
+from app.schemas.theses import SignalOutcomeUpsertRequest
 from app.services.intel import (
     compute_and_set_signal_embedding,
     find_related_signals,
@@ -189,3 +190,70 @@ async def delete_signal(
 
     for key in keys_to_delete:
         storage.delete(key)
+
+
+@router.put("/{signal_id}/outcome", response_model=SignalOutcomeResponse)
+async def upsert_signal_outcome(
+    signal_id: UUID,
+    payload: SignalOutcomeUpsertRequest,
+    ctx: AuthContext = Depends(require_full_session),
+    db: AsyncSession = Depends(get_db),
+) -> SignalOutcomeResponse:
+    signal = await db.scalar(
+        select(Signal.id).where(Signal.id == signal_id, Signal.owner_user_id == ctx.user.id)
+    )
+    if signal is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Signal not found")
+
+    now = datetime.now(UTC)
+    resolved_at = payload.resolved_at or now
+    outcome = await db.scalar(
+        select(SignalOutcome).where(
+            SignalOutcome.signal_id == signal_id,
+            SignalOutcome.owner_user_id == ctx.user.id,
+        )
+    )
+    if outcome is None:
+        outcome = SignalOutcome(
+            signal_id=signal_id,
+            owner_user_id=ctx.user.id,
+            verdict=payload.verdict,
+            notes=payload.notes,
+            resolved_at=resolved_at,
+            updated_at=now,
+        )
+        db.add(outcome)
+    else:
+        outcome.verdict = payload.verdict
+        outcome.notes = payload.notes
+        outcome.resolved_at = resolved_at
+        outcome.updated_at = now
+
+    await db.commit()
+    return SignalOutcomeResponse(
+        verdict=outcome.verdict,
+        notes=outcome.notes,
+        resolved_at=outcome.resolved_at,
+        updated_at=outcome.updated_at,
+    )
+
+
+@router.delete("/{signal_id}/outcome", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_signal_outcome(
+    signal_id: UUID,
+    ctx: AuthContext = Depends(require_full_session),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    deleted = (
+        await db.execute(
+            delete(SignalOutcome)
+            .where(
+                SignalOutcome.signal_id == signal_id,
+                SignalOutcome.owner_user_id == ctx.user.id,
+            )
+            .returning(SignalOutcome.signal_id)
+        )
+    ).scalar_one_or_none()
+    if deleted is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Outcome not found")
+    await db.commit()
