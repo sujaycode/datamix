@@ -29,7 +29,7 @@ export function LoginPage() {
 
   return (
     <div className="mx-auto mt-10 max-w-sm rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-      <h1 className="text-xl font-semibold text-white">Sign in to datamix</h1>
+      <h1 className="text-xl font-semibold text-white">Sign in to Theses</h1>
       <p className="mt-1 text-sm text-slate-400">Enter your username and password.</p>
 
       <form onSubmit={onSubmit} className="mt-5 space-y-4">

@@ -22,7 +22,7 @@ async def _create_invite(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="datamix-cli")
+    parser = argparse.ArgumentParser(prog="theses-cli")
     sub = parser.add_subparsers(dest="command", required=True)
 
     invite = sub.add_parser("create-invite", help="Create a referral code")

@@ -10,8 +10,8 @@ export default defineConfig({
     VitePWA({
       registerType: "autoUpdate",
       manifest: {
-        name: "datamix",
-        short_name: "datamix",
+        name: "Theses",
+        short_name: "Theses",
         description: "Provenance-tracked intelligence capture and analysis",
         theme_color: "#0f172a",
         background_color: "#0f172a",

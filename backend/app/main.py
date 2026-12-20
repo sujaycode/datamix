@@ -33,7 +33,7 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 def create_app(*, enable_lifespan: bool = True) -> FastAPI:
     app = FastAPI(
-        title="datamix",
+        title="Theses",
         version="0.4.0",
         lifespan=_lifespan if enable_lifespan else None,
     )

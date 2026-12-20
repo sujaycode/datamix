@@ -19,7 +19,7 @@ export function RecoveryCodesModal({ codes, onDone }: Props) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "datamix-recovery-codes.txt";
+    a.download = "theses-recovery-codes.txt";
     a.click();
     URL.revokeObjectURL(url);
   };

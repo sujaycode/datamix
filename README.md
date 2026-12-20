@@ -1,6 +1,6 @@
-# datamix
+# Theses
 
-An interface to unify non-usual data—capture provenance-tracked conversation snippets and screenshots, surface long-horizon links, and make calibrated decisions.
+An interface to unify non-usual data—capture provenance-tracked conversation snippets and screenshots, surface long-horizon links, and make calibrated decisions. *(Repository: `datamix`)*
 
 ## Quick Start (Docker Compose — Local)
 
